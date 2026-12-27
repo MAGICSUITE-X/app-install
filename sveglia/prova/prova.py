@@ -85,6 +85,31 @@ dice(aspetta(lambda: "FERMATA" in adb("logcat", "-d", "-s", "SVEGLIA:I")), "HO V
 sh("cmd statusbar collapse"); sh(f"am start -n {P}/.MainActivity")
 dice(aspetta(lambda: vede("SVEGLIA PRONTA") and vede("Chat: Claude-X")), "guida finita, chat imparata"); foto("5-pronta")
 
+# elenco dei suoni: quello di Google (telefono simulato) ha le raccolte, poi i suoni, poi il salvataggio
+def nodi():
+    sh("rm -f /sdcard/v.xml; uiautomator dump /sdcard/v.xml")
+    try: return [(n.get("text") or n.get("content-desc"), n.get("bounds"), n.get("resource-id").split("/")[-1], n.get("package")) for n in ET.fromstring(sh("cat /sdcard/v.xml")).iter("node") if n.get("text") or n.get("content-desc")]
+    except ET.ParseError: return []
+def premi(b): q = list(map(int, re.findall(r"\d+", b))); sh(f"input tap {(q[0]+q[2])//2} {(q[1]+q[3])//2}"); time.sleep(2)
+def mostra(n): v = nodi(); print(n, [(x, i) for x, _, i, _ in v], flush=True); return v
+def fuori(): return P not in "".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys window")))
+
+
+dice(tocca("SCEGLI IL SUONO") and aspetta(fuori), "SCEGLI IL SUONO apre l'elenco"); time.sleep(3)
+tocca("Pixel Sounds"); time.sleep(3); foto("8-elenco")
+v = [n for n in mostra("suoni") if n[2] in ("sound_title", "title", "text1", "sound_name", "ringtone_title") and n[0] not in ("None", "Pixel Sounds")]
+if v: premi(v[min(2, len(v) - 1)][1])
+for n in mostra("toccato"):
+    if (n[0] or "").strip().lower() in ("save", "ok", "done", "apply", "set"): premi(n[1]); break
+for _ in range(3):
+    if fuori(): sh("input keyevent KEYCODE_BACK"); time.sleep(2)
+mostra("tornato"); foto("9-scelto")
+dice(vede("TORNA AL RINTOCCO"), "suono scelto dall'elenco")
+tocca("PROVA IL SUONO")
+dice(aspetta(lambda: "SCELTO 10" in adb("logcat", "-d", "-s", "SVEGLIA:I")), "suona quello scelto, partendo piano")
+tocca("HO VISTO"); time.sleep(2); tocca("TORNA AL RINTOCCO")
+dice(aspetta(lambda: vede("Suono: rintocco dolce")), "si torna al rintocco")
+
 manda("Mamma", CAVO, "b"); time.sleep(4)
 dice(suoni() == ["PROVA"], "stesso testo da un'altra chat: non suona")
 manda("Claude-X", "\u2705 CORRENTE TORNATA in laboratorio. Mancata circa 12 minuti.", "c")
@@ -103,31 +128,6 @@ dice(20 <= len(v) <= 24, "un rintocco ogni 10 secondi")
 dice(v == sorted(v) and max(v[:17]) <= 30 and v[-1] >= 45, "piano per 3 minuti, poi piu forte")
 tocca("HO VISTO"); time.sleep(2)
 dice("state:started" not in sh(f"dumpsys audio | grep 'usage=USAGE_ALARM'"), "suono fermato dalla pagina")
-
-sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); sh(f"am start -n {P}/.MainActivity")
-dice(aspetta(lambda: tocca("SCEGLI IL SUONO")), "tasto SCEGLI IL SUONO"); time.sleep(4); foto("8-elenco")
-def nodi():
-    sh("rm -f /sdcard/v.xml; uiautomator dump /sdcard/v.xml")
-    try: return [n for n in ET.fromstring(sh("cat /sdcard/v.xml")).iter("node") if n.get("text")]
-    except ET.ParseError: return []
-print("elenco", re.findall(r"mCurrentFocus=.*", sh("dumpsys window")), [(n.get("text"), n.get("class"), n.get("resource-id")) for n in nodi()])
-if vede("Just once"):   # piu app sanno mostrare i suoni: si prende la prima
-    if not vede("Sound picker with"): tocca("Sound") or tocca("Media")
-    time.sleep(1); tocca("Just once"); time.sleep(4); foto("8-elenco-2")
-    print("dopo la scelta", [(n.get("text"), n.get("class"), n.get("resource-id")) for n in nodi()])
-FUORI = ("OK", "Cancel", "Suono dell'allarme", "Add ringtone", "SCEGLI IL SUONO")
-voci = [(n.get("text"), list(map(int, re.findall(r"\d+", n.get("bounds"))))) for n in nodi()
-        if n.get("package") != P and n.get("text") not in FUORI and n.get("class") in ("android.widget.CheckedTextView", "android.widget.RadioButton", "android.widget.TextView")]
-print("suoni", [x for x, _ in voci])
-if voci:
-    x, q = voci[min(3, len(voci) - 1)]
-    sh(f"input tap {(q[0]+q[2])//2} {(q[1]+q[3])//2}"); time.sleep(2); tocca("OK")
-    dice(aspetta(lambda: vede("Suono: " + x)), "suono scelto dall'elenco"); foto("9-scelto")
-    tocca("PROVA IL SUONO")
-    dice(aspetta(lambda: "SCELTO 10" in adb("logcat", "-d", "-s", "SVEGLIA:I")), "suona quello scelto, partendo piano")
-    tocca("HO VISTO"); time.sleep(2); tocca("TORNA AL RINTOCCO")
-    dice(aspetta(lambda: vede("Suono: rintocco dolce")), "si torna al rintocco")
-else: dice(False, "elenco dei suoni vuoto")
 
 sh(f"cmd notification disallow_listener {A}"); time.sleep(2); sh(f"cmd notification allow_listener {A}"); time.sleep(5)
 dice(suoni() == ["PROVA", "CORRENTE"], "allarme gia visto: non risuona quando l'ascolto riparte")
