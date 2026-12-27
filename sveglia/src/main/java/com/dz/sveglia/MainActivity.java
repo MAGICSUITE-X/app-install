@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
   private boolean batteria() { return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()); }
   private boolean schermo() { return Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager.class).canUseFullScreenIntent(); }
 
-  /** Primo passo da fare, 0 = tutto a posto. */
+  /** Primo passo da fare, 0 = permessi a posto: si apre la pagina delle impostazioni, anche se manca ancora la PROVA. */
   private int passo() {
     if (!telegram()) return 1;
     if (!Memoria.p(this).getBoolean("entrato", false)) return 2;
@@ -74,19 +74,18 @@ public class MainActivity extends Activity {
     if (!ascolta()) return 4;
     if (!batteria()) return 5;
     if (!schermo()) return 6;
-    if (Memoria.chat(this).isEmpty()) return 7;
     return 0;
   }
 
   private void mostra() {
     int p = passo();
-    String ora = p + "|" + Ascolto.vivo + "|" + Memoria.chat(this) + "|" + Memoria.accesi(this) + "|" + disturbo() + "|" + Memoria.suono(this);
+    String ora = p + "|" + Ascolto.vivo + "|" + Memoria.chat(this) + "|" + Memoria.accesi(this) + "|" + disturbo() + "|" + Memoria.suono(this) + "|" + Memoria.provata(this);
     if (ora.equals(mostrato)) return;
     mostrato = ora;
     l.removeAllViews();
     if (p == 0) { pronta(); return; }
     l.addView(Vista.testo(this, "SVEGLIA-X", 24, true));
-    l.addView(Vista.testo(this, "Passo " + p + " di 7", 18, false));
+    l.addView(Vista.testo(this, "Passo " + p + " di 6", 18, false));
     switch (p) {
       case 1:
         dice("Installa Telegram", "Si apre il Play Store: tocca INSTALLA, poi torna qui.");
@@ -110,24 +109,21 @@ public class MainActivity extends Activity {
         dice("Togli il risparmio batteria", "Tocca CONSENTI, se no Android può fermare la sveglia.\n\nSu Samsung aggiungi SVEGLIA-X anche in Impostazioni, Batteria, Limiti utilizzo in background, App mai in sospensione.");
         fa("APRI", () -> apri(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pacchetto())));
         break;
-      case 6:
+      default:
         dice("Permetti lo schermo intero", "Così l'allarme si vede anche a telefono bloccato.");
         fa("APRI", () -> { if (Build.VERSION.SDK_INT >= 34) apri(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pacchetto())); });
-        break;
-      default:
-        dice("Aspetta il messaggio di prova", "Tocca PROVA in ORDINI-X, ROBOT, ALLARMI. Entro circa 5 minuti arriva il messaggio e il telefono suona: tocca HO VISTO.\n\nChiudi la chat di Telegram mentre aspetti.\n\nSe il messaggio arriva ma non suona, accendi l'anteprima dei messaggi nelle notifiche di Telegram.");
-        fa("PROVA SOLO IL SUONO", this::provaSuono);
     }
   }
 
   private void pronta() {
-    boolean ok = Ascolto.vivo && !disturbo();
-    TextView t = Vista.testo(this, ok ? "✓ SVEGLIA PRONTA" : "! SVEGLIA DA CONTROLLARE", 26, true);
-    t.setTextColor(ok ? 0xFF66E08A : 0xFFFFB74D);
+    boolean ok = Ascolto.vivo && !disturbo(), provata = Memoria.provata(this);
+    TextView t = Vista.testo(this, !ok ? "! SVEGLIA DA CONTROLLARE" : provata ? "✓ SVEGLIA PRONTA" : "! MANCA LA PROVA", 26, true);
+    t.setTextColor(ok && provata ? 0xFF66E08A : 0xFFFFB74D);
     l.addView(t);
     if (!Ascolto.vivo) l.addView(Vista.testo(this, "L'ascolto delle notifiche non è partito. Aspetta qualche secondo; se resta così, riavvia il telefono.", 18, false));
     if (disturbo()) l.addView(Vista.testo(this, "Non disturbare adesso blocca anche le sveglie: permettile nelle impostazioni di Non disturbare.", 18, false));
-    l.addView(Vista.testo(this, "Chat: " + Memoria.chat(this), 18, false));
+    if (!provata) l.addView(Vista.testo(this, "Tocca PROVA in ORDINI-X, ROBOT, ALLARMI e tieni chiusa la chat di Telegram: entro circa 5 minuti il telefono suona. Se il messaggio arriva ma non suona, accendi l'anteprima dei messaggi nelle notifiche di Telegram.", 18, false));
+    else l.addView(Vista.testo(this, "Chat: " + (Memoria.chat(this).isEmpty() ? "tutte quelle di Telegram" : Memoria.chat(this)), 18, false));
     boolean mio = !Memoria.suono(this).isEmpty();
     l.addView(Vista.testo(this, "Suono: " + (mio ? Memoria.nomeSuono(this) : "rintocco dolce"), 18, false));
     fa("PROVA IL SUONO", this::provaSuono);
@@ -139,7 +135,7 @@ public class MainActivity extends Activity {
     scelta(Regole.MUTO, "Robot muto");
     scelta(Regole.WIFI, "Problema alla Wi-Fi");
     scelta(Regole.STAMPE, "Biglietti fermi");
-    fa2("CAMBIA CHAT", () -> { Memoria.chat(this, ""); toast("Ora serve un messaggio di prova dalla chat nuova"); });
+    if (provata) fa2("CAMBIA CHAT", () -> { Memoria.chat(this, ""); Memoria.provata(this, false); toast("Ora serve un messaggio di prova dalla chat nuova"); });
   }
 
   /** Non disturbare impostato in modo che nemmeno le sveglie suonano. */

@@ -43,7 +43,7 @@ public class Ascolto extends NotificationListenerService {
     Regole.Msg a = Regole.daSuonare(nuovi, Memoria.accesi(this));
     if (a == null) return;
     // la prima PROVA insegna qual e la chat degli allarmi
-    if (nostra.isEmpty() && Regole.tipo(a.testo).equals(Regole.PROVA)) Memoria.chat(this, chat);
+    if (nostra.isEmpty() && Regole.tipo(a.testo).equals(Regole.PROVA)) { Memoria.chat(this, chat); Memoria.provata(this, true); }
     Log.i("SVEGLIA", "SUONO " + Regole.tipo(a.testo));
     Suona.avvia(this, a.testo);
   }

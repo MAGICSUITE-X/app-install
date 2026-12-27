@@ -16,6 +16,10 @@ final class Memoria {
   static String chat(Context c) { return p(c).getString("chat", ""); }
   static void chat(Context c, String t) { p(c).edit().putString("chat", t).apply(); }
 
+  /** La PROVA e arrivata almeno una volta (la chat puo restare vuota, se Telegram non ne passa il nome). */
+  static boolean provata(Context c) { return !chat(c).isEmpty() || p(c).getBoolean("provata", false); }
+  static void provata(Context c, boolean si) { p(c).edit().putBoolean("provata", si).apply(); }
+
   /** Suono scelto dall'elenco del telefono; vuoto = rintocco. */
   static String suono(Context c) { return p(c).getString("suono", ""); }
   static String nomeSuono(Context c) { return p(c).getString("nomeSuono", ""); }
