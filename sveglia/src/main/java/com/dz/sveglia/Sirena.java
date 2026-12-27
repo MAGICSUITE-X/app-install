@@ -24,7 +24,6 @@ final class Sirena {
   static final int GIRI = 3, HZ = 22050;
   static volatile String testo = "";
 
-  private static final AudioAttributes AT = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
   private static final Handler H = new Handler(Looper.getMainLooper());
   private static Context c;
   private static AudioTrack a;
@@ -55,6 +54,10 @@ final class Sirena {
   }
   private static float tra(float da, float a, long ms, long in) { return da + (a - da) * Math.min(1f, ms / (float) in); }
 
+  private static AudioAttributes canale() {
+    return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+  }
+
   private static synchronized void accendi() {
     if (!attiva) return;
     giro++;
@@ -63,7 +66,7 @@ final class Sirena {
     String s = Memoria.suono(c);
     if (!s.isEmpty()) try {
       r = RingtoneManager.getRingtone(c, Uri.parse(s));
-      if (r != null) r.setAudioAttributes(AT);
+      if (r != null) r.setAudioAttributes(canale());
     } catch (Exception e) { Log.w("SVEGLIA", "suono scelto: " + e); r = null; }
     Log.i("SVEGLIA", "GIRO " + giro);
     passo();
@@ -86,7 +89,7 @@ final class Sirena {
     if (ms >= colpo) {
       colpo = ms + OGNI - 500;   // i passi sono di un secondo, con qualche ritardo
       suona(f);
-      try { c.getSystemService(Vibrator.class).vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE), AT); }
+      try { c.getSystemService(Vibrator.class).vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE), canale()); }
       catch (Exception e) { Log.w("SVEGLIA", "vibrazione: " + e); }
     }
     H.postDelayed(Sirena::passo, 1000);
@@ -102,7 +105,7 @@ final class Sirena {
     try {
       if (a == null) {
         short[] s = onda();
-        a = new AudioTrack.Builder().setAudioAttributes(AT)
+        a = new AudioTrack.Builder().setAudioAttributes(canale())
           .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
           .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(s.length * 2).build();
         a.write(s, 0, s.length);
