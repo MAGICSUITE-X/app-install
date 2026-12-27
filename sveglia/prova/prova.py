@@ -106,8 +106,18 @@ dice("state:started" not in sh(f"dumpsys audio | grep 'usage=USAGE_ALARM'"), "su
 
 sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); sh(f"am start -n {P}/.MainActivity")
 dice(aspetta(lambda: tocca("SCEGLI IL SUONO")), "tasto SCEGLI IL SUONO"); time.sleep(4); foto("8-elenco")
-sh("uiautomator dump /sdcard/v.xml")
-voci = [(n.get("text"), list(map(int, re.findall(r"\d+", n.get("bounds"))))) for n in ET.fromstring(sh("cat /sdcard/v.xml")).iter("node") if n.get("class") == "android.widget.CheckedTextView"]
+def nodi():
+    sh("rm -f /sdcard/v.xml; uiautomator dump /sdcard/v.xml")
+    try: return [n for n in ET.fromstring(sh("cat /sdcard/v.xml")).iter("node") if n.get("text")]
+    except ET.ParseError: return []
+print("elenco", re.findall(r"mCurrentFocus=.*", sh("dumpsys window")), [(n.get("text"), n.get("class"), n.get("resource-id")) for n in nodi()])
+if vede("Just once"):   # piu app sanno mostrare i suoni: si prende la prima
+    if not vede("Sound picker with"): tocca("Sound") or tocca("Media")
+    time.sleep(1); tocca("Just once"); time.sleep(4); foto("8-elenco-2")
+    print("dopo la scelta", [(n.get("text"), n.get("class"), n.get("resource-id")) for n in nodi()])
+FUORI = ("OK", "Cancel", "Suono dell'allarme", "Add ringtone", "SCEGLI IL SUONO")
+voci = [(n.get("text"), list(map(int, re.findall(r"\d+", n.get("bounds"))))) for n in nodi()
+        if n.get("package") != P and n.get("text") not in FUORI and n.get("class") in ("android.widget.CheckedTextView", "android.widget.RadioButton", "android.widget.TextView")]
 print("suoni", [x for x, _ in voci])
 if voci:
     x, q = voci[min(3, len(voci) - 1)]
