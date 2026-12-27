@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -79,7 +80,7 @@ public class MainActivity extends Activity {
 
   private void mostra() {
     int p = passo();
-    String ora = p + "|" + Ascolto.vivo + "|" + Memoria.chat(this) + "|" + Memoria.accesi(this) + "|" + disturbo() + "|" + Sirena.attiva();
+    String ora = p + "|" + Ascolto.vivo + "|" + Memoria.chat(this) + "|" + Memoria.accesi(this) + "|" + disturbo() + "|" + Memoria.suono(this);
     if (ora.equals(mostrato)) return;
     mostrato = ora;
     l.removeAllViews();
@@ -127,13 +128,17 @@ public class MainActivity extends Activity {
     if (!Ascolto.vivo) l.addView(Vista.testo(this, "L'ascolto delle notifiche non è partito. Aspetta qualche secondo; se resta così, riavvia il telefono.", 18, false));
     if (disturbo()) l.addView(Vista.testo(this, "Non disturbare adesso blocca anche le sveglie: permettile nelle impostazioni di Non disturbare.", 18, false));
     l.addView(Vista.testo(this, "Chat: " + Memoria.chat(this), 18, false));
+    boolean mio = !Memoria.suono(this).isEmpty();
+    l.addView(Vista.testo(this, "Suono: " + (mio ? Memoria.nomeSuono(this) : "rintocco dolce"), 18, false));
+    fa("PROVA IL SUONO", this::provaSuono);
+    fa("SCEGLI IL SUONO", this::scegliSuono);
+    if (mio) fa2("TORNA AL RINTOCCO DOLCE", () -> Memoria.suono(this, "", ""));
     l.addView(Vista.testo(this, "Tocca per accendere o spegnere:", 16, false));
     scelta(Regole.CORRENTE, "Manca la corrente");
     scelta(Regole.SEGNALE, "Nessun segnale dal laboratorio");
     scelta(Regole.MUTO, "Robot muto");
     scelta(Regole.WIFI, "Problema alla Wi-Fi");
     scelta(Regole.STAMPE, "Biglietti fermi");
-    fa("PROVA IL SUONO", this::provaSuono);
     fa2("CAMBIA CHAT", () -> { Memoria.chat(this, ""); toast("Ora serve un messaggio di prova dalla chat nuova"); });
   }
 
@@ -178,6 +183,23 @@ public class MainActivity extends Activity {
   }
   private void apriAscolto() { apri(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
   private void scheda() { apri(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pacchetto())); }
+  private void scegliSuono() {
+    Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+      .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+      .putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Suono dell'allarme")
+      .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+      .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, false);
+    if (!Memoria.suono(this).isEmpty()) i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(Memoria.suono(this)));
+    try { startActivityForResult(i, 2); } catch (Exception e) { toast("Questo telefono non apre l'elenco dei suoni"); }
+  }
+  @Override protected void onActivityResult(int n, int esito, Intent i) {
+    super.onActivityResult(n, esito, i);
+    Uri u = n == 2 && esito == RESULT_OK && i != null ? (Uri) i.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI) : null;
+    if (u == null) return;
+    String nome = "suono scelto";
+    try { nome = RingtoneManager.getRingtone(this, u).getTitle(this); } catch (Exception e) { android.util.Log.w("SVEGLIA", "nome: " + e); }
+    Memoria.suono(this, u.toString(), nome);
+  }
   private void provaSuono() {
     Suona.avvia(this, "Prova del suono: non è un allarme vero.");
     apri(new Intent(this, Allarme.class));

@@ -16,6 +16,7 @@ ERR = []
 def adb(*a, **k): return subprocess.run(["adb", *a], capture_output=True, text=True, timeout=120, **k).stdout
 def sh(c): return adb("shell", c)
 def suoni(): return re.findall(r"SUONO (\w+)", adb("logcat", "-d", "-s", "SVEGLIA:I"))
+def rintocchi(): return list(map(int, re.findall(r"RINTOCCO (\d+)", adb("logcat", "-d", "-s", "SVEGLIA:I"))))
 def foto(n):
     with open(f"{D}/{n}.png", "wb") as f: f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
 
@@ -74,14 +75,13 @@ prima = volume()
 manda("Claude-X", PROVA, "a")
 dice(aspetta(lambda: suoni() == ["PROVA"]), "la PROVA suona")
 time.sleep(3)
-print("volume sveglia", prima, "->", volume())
-dice(volume() not in (prima, "?"), "volume della sveglia alzato anche in silenzioso")
+dice(volume() == prima, "volume della sveglia non toccato")
+dice(rintocchi()[:1] == [10], "primo rintocco piano")
 dice("USAGE_ALARM" in sh("dumpsys audio | grep -A3 'state:started'"), "suono in corso sul canale sveglia")
 sh("cmd statusbar collapse")
 sh("cmd statusbar expand-notifications"); time.sleep(2); foto("4-avviso")
 dice(tocca("HO VISTO") or tocca("Ho visto"), "tasto HO VISTO nella notifica")
 dice(aspetta(lambda: "FERMATA" in adb("logcat", "-d", "-s", "SVEGLIA:I")), "HO VISTO la ferma")
-dice(volume() == prima, "volume rimesso com'era")
 sh("cmd statusbar collapse"); sh(f"am start -n {P}/.MainActivity")
 dice(aspetta(lambda: vede("SVEGLIA PRONTA") and vede("Chat: Claude-X")), "guida finita, chat imparata"); foto("5-pronta")
 
@@ -95,9 +95,29 @@ sh("input keyevent KEYCODE_SLEEP"); time.sleep(3)
 manda("Claude-X (2 nuovi messaggi)", CAVO, "e")
 dice(aspetta(lambda: suoni() == ["PROVA", "CORRENTE"]), "MANCA CORRENTE suona a schermo spento")
 dice(aspetta(lambda: "Awake" in sh("dumpsys power | grep mWakefulness=")), "lo schermo si accende")
-dice(aspetta(lambda: vede("HO VISTO") and vede("MANCA CORRENTE")), "allarme a tutto schermo a telefono bloccato"); foto("6-allarme")
+dice(aspetta(lambda: vede("HO VISTO") and vede("MANCA CORRENTE")), "allarme a tutto schermo a telefono bloccato"); foto("6-allarme"); time.sleep(1.5); foto("6-allarme-dopo")
+dice(open(f"{D}/6-allarme.png", "rb").read() != open(f"{D}/6-allarme-dopo.png", "rb").read(), "lo schermo pulsa")
+n = len(rintocchi()); time.sleep(215); v = rintocchi()[n - 1:]
+print("rintocchi", v)
+dice(20 <= len(v) <= 24, "un rintocco ogni 10 secondi")
+dice(v == sorted(v) and max(v[:17]) <= 30 and v[-1] >= 45, "piano per 3 minuti, poi piu forte")
 tocca("HO VISTO"); time.sleep(2)
 dice("state:started" not in sh(f"dumpsys audio | grep 'usage=USAGE_ALARM'"), "suono fermato dalla pagina")
+
+sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); sh(f"am start -n {P}/.MainActivity")
+dice(aspetta(lambda: tocca("SCEGLI IL SUONO")), "tasto SCEGLI IL SUONO"); time.sleep(4); foto("8-elenco")
+sh("uiautomator dump /sdcard/v.xml")
+voci = [(n.get("text"), list(map(int, re.findall(r"\d+", n.get("bounds"))))) for n in ET.fromstring(sh("cat /sdcard/v.xml")).iter("node") if n.get("class") == "android.widget.CheckedTextView"]
+print("suoni", [x for x, _ in voci])
+if voci:
+    x, q = voci[min(3, len(voci) - 1)]
+    sh(f"input tap {(q[0]+q[2])//2} {(q[1]+q[3])//2}"); time.sleep(2); tocca("OK")
+    dice(aspetta(lambda: vede("Suono: " + x)), "suono scelto dall'elenco"); foto("9-scelto")
+    tocca("PROVA IL SUONO")
+    dice(aspetta(lambda: "SCELTO 10" in adb("logcat", "-d", "-s", "SVEGLIA:I")), "suona quello scelto, partendo piano")
+    tocca("HO VISTO"); time.sleep(2); tocca("TORNA AL RINTOCCO")
+    dice(aspetta(lambda: vede("Suono: rintocco dolce")), "si torna al rintocco")
+else: dice(False, "elenco dei suoni vuoto")
 
 sh(f"cmd notification disallow_listener {A}"); time.sleep(2); sh(f"cmd notification allow_listener {A}"); time.sleep(5)
 dice(suoni() == ["PROVA", "CORRENTE"], "allarme gia visto: non risuona quando l'ascolto riparte")

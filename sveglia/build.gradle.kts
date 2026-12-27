@@ -10,7 +10,7 @@ android {
 
   defaultConfig {
     applicationId = "com.dz.sveglia"
-    minSdk = 26
+    minSdk = 28
     targetSdk = 36
     versionCode = verCode
     versionName = "1.$verCode"

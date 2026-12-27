@@ -47,7 +47,8 @@ public class Suona extends Service {
     String t = Sirena.testo;
     return new Notification.Builder(c, "allarme")
       .setSmallIcon(R.drawable.ic_fg)
-      .setContentTitle("ALLARME")
+      .setColor(Allarme.ARANCIO)
+      .setContentTitle(Regole.titolo(t))
       .setContentText(Regole.primaRiga(t))
       .setStyle(new Notification.BigTextStyle().bigText(t))
       .setCategory(Notification.CATEGORY_ALARM)

@@ -3,26 +3,35 @@ package com.dz.sveglia;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Log;
 
-/** Sirena a due toni sul volume della sveglia: 5 minuti, pausa 5, per tre volte, finche non si tocca HO VISTO. */
+/**
+ * Avviso dolce sul canale della sveglia: un rintocco (o il suono scelto) e un colpetto ogni 10 secondi, da piano a poco piu forte;
+ * dopo 3 minuti senza HO VISTO sale. 6 minuti, pausa 5, per tre volte. Il volume della sveglia del telefono non si tocca.
+ */
 final class Sirena {
-  static final long SUONO = 5 * 60000L, PAUSA = 5 * 60000L;
+  static final long SUONO = 6 * 60000L, PAUSA = 5 * 60000L, OGNI = 10000L;
   static final int GIRI = 3, HZ = 22050;
   static volatile String testo = "";
 
+  private static final AudioAttributes AT = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
   private static final Handler H = new Handler(Looper.getMainLooper());
   private static Context c;
   private static AudioTrack a;
+  private static Ringtone r;
   private static PowerManager.WakeLock w;
-  private static int giro, volume = -1;
+  private static int giro;
+  private static long inizio, colpo;
   private static boolean attiva;
 
   private Sirena() {}
@@ -39,44 +48,75 @@ final class Sirena {
 
   static synchronized void ferma() { spegni(); }
 
+  /** Quanto forte, da 0 a 1, dopo tanti millisecondi dall'inizio del giro. */
+  static float forza(int giro, long ms) {
+    if (giro > 1) return tra(0.30f, 0.80f, ms, 60000);
+    return ms < 180000 ? tra(0.10f, 0.30f, ms, 180000) : tra(0.30f, 0.80f, ms - 180000, 60000);
+  }
+  private static float tra(float da, float a, long ms, long in) { return da + (a - da) * Math.min(1f, ms / (float) in); }
+
   private static synchronized void accendi() {
     if (!attiva) return;
     giro++;
-    AudioManager m = c.getSystemService(AudioManager.class);
-    try {
-      if (volume < 0) volume = m.getStreamVolume(AudioManager.STREAM_ALARM);
-      m.setStreamVolume(AudioManager.STREAM_ALARM, m.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
-    } catch (Exception e) { Log.w("SVEGLIA", "volume: " + e); }   // Non disturbare totale: Android non lascia toccare il volume
-    AudioAttributes at = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
-    try {
-      short[] s = onda();
-      a = new AudioTrack.Builder().setAudioAttributes(at)
-        .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(s.length * 2).build();
-      a.write(s, 0, s.length);
-      a.setLoopPoints(0, s.length, -1);
-      a.play();
-    } catch (Exception e) { Log.e("SVEGLIA", "suono", e); }
-    try { c.getSystemService(Vibrator.class).vibrate(VibrationEffect.createWaveform(new long[]{0, 700, 300}, 0), at); }
-    catch (Exception e) { Log.w("SVEGLIA", "vibrazione: " + e); }
+    inizio = SystemClock.elapsedRealtime();
+    colpo = 0;
+    String s = Memoria.suono(c);
+    if (!s.isEmpty()) try {
+      r = RingtoneManager.getRingtone(c, Uri.parse(s));
+      if (r != null) r.setAudioAttributes(AT);
+    } catch (Exception e) { Log.w("SVEGLIA", "suono scelto: " + e); r = null; }
     Log.i("SVEGLIA", "GIRO " + giro);
-    H.postDelayed(Sirena::pausa, SUONO);
+    passo();
   }
 
-  private static synchronized void pausa() {
+  /** Una volta al secondo: aggiorna il volume e, ogni 10 secondi, fa ripartire il suono se e finito. */
+  private static synchronized void passo() {
     if (!attiva) return;
-    zitta();
-    if (giro < GIRI) H.postDelayed(Sirena::accendi, PAUSA);   // dopo l'ultimo giro resta l'avviso sullo schermo
+    long ms = SystemClock.elapsedRealtime() - inizio;
+    if (ms >= SUONO) {
+      zitta();
+      if (giro < GIRI) H.postDelayed(Sirena::accendi, PAUSA);   // dopo l'ultimo giro resta l'avviso sullo schermo
+      return;
+    }
+    float f = forza(giro, ms);
+    try {
+      if (r != null) r.setVolume(f);
+      if (a != null) a.setVolume(f);
+    } catch (Exception e) { Log.w("SVEGLIA", "volume: " + e); }
+    if (ms >= colpo) {
+      colpo = ms + OGNI - 500;   // i passi sono di un secondo, con qualche ritardo
+      suona(f);
+      try { c.getSystemService(Vibrator.class).vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE), AT); }
+      catch (Exception e) { Log.w("SVEGLIA", "vibrazione: " + e); }
+    }
+    H.postDelayed(Sirena::passo, 1000);
+  }
+
+  private static void suona(float f) {
+    if (r != null) try {
+      if (!r.isPlaying()) r.play();
+      if (r.isPlaying()) { Log.i("SVEGLIA", "SCELTO " + Math.round(f * 100)); return; }
+      Log.w("SVEGLIA", "il suono scelto non parte: rintocco");
+      r = null;
+    } catch (Exception e) { Log.w("SVEGLIA", "suono scelto: " + e); r = null; }
+    try {
+      if (a == null) {
+        short[] s = onda();
+        a = new AudioTrack.Builder().setAudioAttributes(AT)
+          .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(HZ).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+          .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(s.length * 2).build();
+        a.write(s, 0, s.length);
+      } else { a.stop(); a.reloadStaticData(); }
+      a.setVolume(f);
+      a.play();
+      Log.i("SVEGLIA", "RINTOCCO " + Math.round(f * 100));
+    } catch (Exception e) { Log.e("SVEGLIA", "suono", e); }
   }
 
   private static void zitta() {
+    if (r != null) { try { r.stop(); } catch (Exception e) { Log.w("SVEGLIA", "stop: " + e); } r = null; }
     if (a != null) { try { a.stop(); } catch (Exception e) { Log.w("SVEGLIA", "stop: " + e); } a.release(); a = null; }
-    if (c == null) return;
-    c.getSystemService(Vibrator.class).cancel();
-    if (volume >= 0) {
-      try { c.getSystemService(AudioManager.class).setStreamVolume(AudioManager.STREAM_ALARM, volume, 0); } catch (Exception e) { Log.w("SVEGLIA", "volume: " + e); }
-      volume = -1;
-    }
+    if (c != null) c.getSystemService(Vibrator.class).cancel();
   }
 
   private static void spegni() {
@@ -87,14 +127,14 @@ final class Sirena {
     w = null;
   }
 
-  /** Due secondi: mezzo secondo acuto, mezzo grave, due volte. */
+  /** Rintocco di campana di 3 secondi: attacco morbido, poi si spegne da solo. */
   static short[] onda() {
-    short[] s = new short[HZ * 2];
-    double f = 0;
+    short[] s = new short[HZ * 3];
     for (int i = 0; i < s.length; i++) {
-      f += 2 * Math.PI * ((i / (HZ / 2)) % 2 == 0 ? 1240 : 880) / HZ;
-      double v = Math.sin(f) + 0.4 * Math.sin(3 * f);
-      s[i] = (short) (Math.max(-1, Math.min(1, v)) * 30000);
+      double t = i / (double) HZ, k = 2 * Math.PI * 523.25 * t;
+      double v = Math.sin(k) * Math.exp(-1.6 * t) + 0.35 * Math.sin(2 * k) * Math.exp(-2.6 * t) + 0.12 * Math.sin(3 * k) * Math.exp(-4 * t);
+      double bordi = Math.min(1, t / 0.03) * Math.min(1, (3 - t) / 0.2);
+      s[i] = (short) (v * bordi * 21000);
     }
     return s;
   }

@@ -16,6 +16,11 @@ final class Memoria {
   static String chat(Context c) { return p(c).getString("chat", ""); }
   static void chat(Context c, String t) { p(c).edit().putString("chat", t).apply(); }
 
+  /** Suono scelto dall'elenco del telefono; vuoto = rintocco. */
+  static String suono(Context c) { return p(c).getString("suono", ""); }
+  static String nomeSuono(Context c) { return p(c).getString("nomeSuono", ""); }
+  static void suono(Context c, String uri, String nome) { p(c).edit().putString("suono", uri).putString("nomeSuono", nome).apply(); }
+
   static Set<String> accesi(Context c) {
     return new HashSet<>(p(c).getStringSet("accesi", new HashSet<>(Arrays.asList(Regole.CORRENTE, Regole.SEGNALE))));
   }

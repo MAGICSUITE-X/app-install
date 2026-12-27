@@ -33,6 +33,18 @@ final class Regole {
     return NIENTE;
   }
 
+  /** Scritta grande dello schermo. */
+  static String titolo(String testo) {
+    switch (tipo(testo)) {
+      case CORRENTE: return "MANCA CORRENTE";
+      case SEGNALE: return "NESSUN SEGNALE";
+      case WIFI: return "PROBLEMA WI-FI";
+      case STAMPE: return "BIGLIETTI FERMI";
+      case MUTO: return "ROBOT MUTO";
+      default: return "PROVA";
+    }
+  }
+
   /** Il messaggio verde dice che l'allarme di quel tipo e finito? */
   static boolean chiude(String testo, String tipo) {
     String r = primaRiga(testo).toUpperCase(Locale.ITALIAN);

@@ -49,5 +49,32 @@ public class RegoleTest {
     assertEquals("Allarmi (laboratorio)", Regole.chat("Allarmi (laboratorio)"));
   }
 
-  @Test public void sirena() { assertEquals(Sirena.HZ * 2, Sirena.onda().length); }
+  @Test public void titoli() {
+    assertEquals("MANCA CORRENTE", Regole.titolo(CAVO));
+    assertEquals("NESSUN SEGNALE", Regole.titolo(MUTO));
+    assertEquals("PROVA", Regole.titolo("Prova del suono: non \u00E8 un allarme vero."));
+  }
+
+  @Test public void dolcePoiPiuForte() {
+    assertEquals(0.10f, Sirena.forza(1, 0), 0.001f);
+    assertEquals(0.30f, Sirena.forza(1, 180000), 0.001f);
+    assertEquals(0.80f, Sirena.forza(1, 240000), 0.001f);
+    assertEquals(0.80f, Sirena.forza(1, Sirena.SUONO), 0.001f);
+    assertEquals(0.30f, Sirena.forza(2, 0), 0.001f);
+    for (long ms = 1000, p = 0; ms < Sirena.SUONO; p = ms, ms += 1000) {
+      assertTrue(Sirena.forza(1, ms) >= Sirena.forza(1, p));
+      assertTrue("mai uno scatto", Sirena.forza(1, ms) - Sirena.forza(1, p) < 0.02f);
+    }
+  }
+
+  @Test public void rintocco() {
+    short[] s = Sirena.onda();
+    assertEquals(Sirena.HZ * 3, s.length);
+    int max = 0;
+    for (short x : s) max = Math.max(max, Math.abs(x));
+    assertTrue("si sente", max > 12000);
+    assertTrue("non distorce", max < 32000);
+    assertTrue("attacco morbido", Math.abs(s[20]) < 2000);
+    assertTrue("finisce in silenzio", Math.abs(s[s.length - 1]) < 50);
+  }
 }
