@@ -1,4 +1,4 @@
-// SVEGLIA-X (27/12/2026, richiesta Daniel: APK a parte per il suo cellulare e quello del fratello). Progetto Gradle a parte come stampa/: non tocca il robot.
+// SVEGLIA-X (27/12/2026, richiesta Daniel: APK a parte per il suo cellulare). Progetto Gradle a parte come stampa/: non tocca il robot.
 // Si compila con: gradle -p sveglia assembleRelease
 pluginManagement {
   repositories {

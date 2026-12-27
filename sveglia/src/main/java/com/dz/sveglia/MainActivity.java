@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         fa("APRI PLAY STORE", this::playStore);
         break;
       case 2:
-        dice("Entra in Telegram", "1. Apri Telegram ed entra col tuo numero.\n2. Apri la chat degli allarmi: se Daniel ti ha mandato un link, toccalo.\n3. In Telegram, Impostazioni, Notifiche: lascia accesa l'anteprima dei messaggi.\n4. Non silenziare la chat.");
+        dice("Entra in Telegram", "1. Apri Telegram ed entra col tuo numero.\n2. Controlla che ci sia la chat dove arrivano gli allarmi.\n3. In Telegram, Impostazioni, Notifiche: lascia accesa l'anteprima dei messaggi.\n4. Non silenziare la chat.");
         fa("APRI TELEGRAM", this::apriTelegram);
         fa2("FATTO, SONO DENTRO", () -> Memoria.p(this).edit().putBoolean("entrato", true).apply());
         break;
@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
         fa("APRI", () -> { if (Build.VERSION.SDK_INT >= 34) apri(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pacchetto())); });
         break;
       default:
-        dice("Aspetta il messaggio di prova", "Daniel tocca PROVA in ORDINI-X, ROBOT, ALLARMI. Entro circa 5 minuti arriva il messaggio e il telefono suona: tocca HO VISTO.\n\nChiudi la chat di Telegram mentre aspetti.\n\nSe il messaggio arriva ma non suona, accendi l'anteprima dei messaggi nelle notifiche di Telegram.");
+        dice("Aspetta il messaggio di prova", "Tocca PROVA in ORDINI-X, ROBOT, ALLARMI. Entro circa 5 minuti arriva il messaggio e il telefono suona: tocca HO VISTO.\n\nChiudi la chat di Telegram mentre aspetti.\n\nSe il messaggio arriva ma non suona, accendi l'anteprima dei messaggi nelle notifiche di Telegram.");
         fa("PROVA SOLO IL SUONO", this::provaSuono);
     }
   }
