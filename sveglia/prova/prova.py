@@ -97,10 +97,11 @@ def fuori(): return P not in "".join(re.findall(r"mCurrentFocus=.*", sh("dumpsys
 
 dice(tocca("SCEGLI IL SUONO") and aspetta(fuori), "SCEGLI IL SUONO apre l'elenco"); time.sleep(3)
 tocca("Pixel Sounds"); time.sleep(3); foto("8-elenco")
-v = [n for n in mostra("suoni") if n[2] in ("sound_title", "title", "text1", "sound_name", "ringtone_title") and n[0] not in ("None", "Pixel Sounds")]
-if v: premi(v[min(2, len(v) - 1)][1])
-for n in mostra("toccato"):
-    if (n[0] or "").strip().lower() in ("save", "ok", "done", "apply", "set"): premi(n[1]); break
+def brani(): return [n for n in nodi() if n[2] == "track_title"]
+aspetta(lambda: len(brani()) > 2, 40)   # l'elenco si riempie con calma
+v = brani()
+if len(v) > 2: premi(v[2][1])
+mostra("toccato"); tocca("SAVE"); time.sleep(3)
 for _ in range(3):
     if fuori(): sh("input keyevent KEYCODE_BACK"); time.sleep(2)
 mostra("tornato"); foto("9-scelto")
