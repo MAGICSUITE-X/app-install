@@ -1,0 +1,114 @@
+name: Compila SVEGLIA-X
+
+# SVEGLIA-X (27/12/2026, richiesta Daniel): APK a parte (cartella sveglia/, progetto Gradle separato). Non tocca robot e APPINSTALL-X.
+# A ogni push: regole, prova sul telefono simulato con notifiche finte, poi APK firmato.
+# Solo su main pubblica nella release "sveglia-x" (link fisso): si apre il link dal telefono, nessun aggiornamento da solo.
+on:
+  push:
+    paths: ['sveglia/**', '.github/workflows/sveglia.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sveglia
+  cancel-in-progress: false
+
+env:
+  IMPRONTA: A5:43:C6:14:80:D6:E7:C8:D8:44:16:42:41:20:1F:CB:A0:77:2E:5B:0F:34:BB:02:F8:27:09:73:4D:39:FA:36
+  FILE: SVEGLIA-X.apk
+
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Installa Gradle 9.3.1
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -O /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt/gradle
+          echo "/opt/gradle/gradle-9.3.1/bin" >> "$GITHUB_PATH"
+      - name: Regole e APK di prova
+        run: |
+          gradle -p sveglia testDebugUnitTest assembleDebug --no-daemon --stacktrace -PverCode=9999
+      - name: Accelerazione del telefono simulato
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: SVEGLIA-X sul telefono simulato (Android 14)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python3 sveglia/prova/prova.py sveglia/build/outputs/apk/debug/sveglia-x-debug.apk esiti
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: esiti-prova
+          path: esiti
+
+  apk:
+    needs: prova
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Installa Gradle 9.3.1
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -O /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /opt/gradle
+          echo "/opt/gradle/gradle-9.3.1/bin" >> "$GITHUB_PATH"
+
+      - name: Prepara la chiave di firma
+        env:
+          KS: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/firma.p12"
+          echo "KS_FILE=$RUNNER_TEMP/firma.p12" >> "$GITHUB_ENV"
+
+      - name: Compila APK
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          gradle -p sveglia assembleRelease --no-daemon --stacktrace -PverCode="${{ github.run_number }}"
+          cp sveglia/build/outputs/apk/release/*-release.apk "$FILE"
+          rm -f "$KS_FILE"
+
+      - name: Controlla la firma
+        run: |
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$AS" verify --print-certs "$FILE" | tee firma.txt
+          grep -i "SHA-256 digest" firma.txt | head -1 | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//' > trovata.txt
+          test "$(cat trovata.txt)" = "$IMPRONTA"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SVEGLIA-X-1.${{ github.run_number }}
+          path: ${{ env.FILE }}
+
+      - name: Pubblica (solo main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=sveglia-x
+          NOTE="SVEGLIA-X - versione 1.${{ github.run_number }} - idea e sviluppo by Daniel Zavan"
+          gh release view "$T" >/dev/null 2>&1 || gh release create "$T" --title "SVEGLIA-X" --notes "$NOTE" --target main --latest=false
+          gh release upload "$T" "$FILE" --clobber
+          gh release edit "$T" --notes "$NOTE"
+          echo "Link: https://github.com/${{ github.repository }}/releases/download/$T/$FILE"

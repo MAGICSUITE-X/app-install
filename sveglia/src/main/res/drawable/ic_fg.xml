@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Campanella: SVEGLIA-X -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="108dp"
+  android:height="108dp"
+  android:viewportWidth="108"
+  android:viewportHeight="108">
+  <path
+    android:fillColor="#FFFFFFFF"
+    android:pathData="M54,29 a4,4 0 0 1 4,4 v2 c9,2 14,9 14,18 v11 l6,7 v3 h-48 v-3 l6,-7 v-11 c0,-9 5,-16 14,-18 v-2 a4,4 0 0 1 4,-4 Z M47,77 h14 a7,6 0 0 1 -14,0 Z" />
+</vector>

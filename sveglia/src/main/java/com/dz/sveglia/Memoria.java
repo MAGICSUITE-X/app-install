@@ -1,0 +1,38 @@
+package com.dz.sveglia;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+final class Memoria {
+  private Memoria() {}
+
+  static SharedPreferences p(Context c) { return c.getSharedPreferences("sveglia", Context.MODE_PRIVATE); }
+
+  static String chat(Context c) { return p(c).getString("chat", ""); }
+  static void chat(Context c, String t) { p(c).edit().putString("chat", t).apply(); }
+
+  static Set<String> accesi(Context c) {
+    return new HashSet<>(p(c).getStringSet("accesi", new HashSet<>(Arrays.asList(Regole.CORRENTE, Regole.SEGNALE))));
+  }
+  static void acceso(Context c, String tipo, boolean si) {
+    Set<String> s = accesi(c);
+    if (si) s.add(tipo); else s.remove(tipo);
+    p(c).edit().putStringSet("accesi", s).apply();
+  }
+
+  /** Vero solo la prima volta: Telegram ripete i messaggi vecchi a ogni notifica nuova. */
+  static synchronized boolean nuovo(Context c, Regole.Msg m) {
+    String k = m.ora + ":" + m.testo.hashCode();
+    List<String> v = new ArrayList<>(Arrays.asList(p(c).getString("visti", "").split(",")));
+    if (v.contains(k)) return false;
+    v.add(k);
+    while (v.size() > 150) v.remove(0);
+    p(c).edit().putString("visti", String.join(",", v)).commit();
+    return true;
+  }
+}
