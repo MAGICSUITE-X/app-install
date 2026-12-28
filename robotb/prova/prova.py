@@ -252,7 +252,7 @@ try:
     assert lampi("ARANCIO") == n, "KO   3g. arancione anche dopo il tocco"
 
     # 3h. vaschetta chantilly: schermo bianco che resta acceso, beep all'arrivo e poi ogni BEEP_MIN minuti; piu di uno = a rotazione, un tocco toglie quello
-    vede = lambda: "SPIA BIANCO" in sh("dumpsys window windows", ok=False)
+    vede = lambda: "SPIA AVVISO" in sh("dumpsys window windows", ok=False)
     conta = lambda x: sh("logcat -d -s ROBOTB:I", ok=False).count(x)
     aspetta("3h. schermo spento prima della prova", lambda: not sveglio(), 30)
     due = [{"k": "C1", "t": "NUOVA VASCHETTA CHANTILLY S\n\nMICHELA FINOTTO\nritiro oggi 10:00"},
@@ -261,8 +261,8 @@ try:
     sh("setprop log.tag.ROBOTB_BUIO DEBUG")
     spie(bianco=due[:1], volume=60, beepMin=10)   # nella prova un minuto dura 6 s: promemoria ogni 60 s
     aspetta("    avviso bianco a schermo acceso", lambda: vede() and sveglio(), 60)
-    print("     luce dell'avviso bianco: %s" % luce("SPIA BIANCO"), flush=True)
-    assert luce("SPIA BIANCO") == 0.05, "KO   3h. luce dell'avviso bianco"
+    print("     luce dell'avviso bianco: %s" % luce("SPIA AVVISO"), flush=True)
+    assert luce("SPIA AVVISO") == 0.05, "KO   3h. luce dell'avviso bianco"
     time.sleep(2)
     with open(os.path.join(D, "bianco-1.png"), "wb") as f:
         f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
@@ -281,35 +281,65 @@ try:
     t = time.time()   # comando da fuori: l'avviso si toglie, il tocco arriva alla pagina
     json.dump([{"riga": 24, "cmd": "tocca", "testo": "%.4f,%.4f" % v0}], open(os.path.join(D, "azioni.json"), "w"))
     aspetta("    tocco a distanza arrivato alla pagina, non all'avviso", lambda: clic(t), 60)
-    assert conta("bianco toccato") == 0, "KO   3h. il tocco a distanza ha chiuso l'avviso"
+    assert conta("avviso toccato") == 0, "KO   3h. il tocco a distanza ha chiuso l'avviso"
     aspetta("    avviso di nuovo davanti", lambda: vede() and sveglio(), 60)
     time.sleep(1)
     sh("input tap 160 320")
-    aspetta("    toccato: avviso via", lambda: conta("bianco toccato C1") == 1 and not vede(), 15)
+    aspetta("    toccato: avviso via", lambda: conta("avviso toccato C1") == 1 and not vede(), 15)
     # quattro insieme: girano, si vede quanti sono, il tocco toglie solo quello davanti
     aspetta("    schermo a riposo prima dei quattro", lambda: not sveglio(), 30)
     n = conta(": beep")
     spie(bianco=due + [{"k": "C%d" % i, "t": "NUOVA VASCHETTA CHANTILLY L\n\nCLIENTE %d\nritiro oggi 1%d:00" % (i, i)} for i in (3, 4, 5)], volume=60, beepMin=100)
     for i, k in enumerate(("C2", "C3", "C4", "C5")):
-        aspetta("    a rotazione: %s, %d di 4" % (k, i + 1), lambda: conta("bianco mostrato %s %d/4" % (k, i + 1)) >= 1 and vede(), 60 if i == 0 else 20)
+        aspetta("    a rotazione: %s, %d di 4" % (k, i + 1), lambda: conta("avviso mostrato %s %d/4" % (k, i + 1)) >= 1 and vede(), 60 if i == 0 else 20)
         with open(os.path.join(D, "bianco-giro-%d.png" % (i + 1)), "wb") as f:
             f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
-    aspetta("    e ricomincia dal primo", lambda: conta("bianco mostrato C2 1/4") >= 2, 20)
+    aspetta("    e ricomincia dal primo", lambda: conta("avviso mostrato C2 1/4") >= 2, 20)
     sh("input tap 160 320")   # subito dopo il cambio: era per quello di prima
     time.sleep(0.5)
-    print("     tocco appena dopo il cambio: %d ignorati, %d presi" % (conta("tocco troppo presto"), conta("bianco toccato") - 1), flush=True)
+    print("     tocco appena dopo il cambio: %d ignorati, %d presi" % (conta("tocco troppo presto"), conta("avviso toccato") - 1), flush=True)
     assert conta(": beep") - n == 1, "KO   3h. quattro avvisi insieme: un beep solo"
     for m in (3, 2, 1, 0):   # si toccano tutti, uno alla volta
-        if conta("bianco toccato") - 1 >= 4 - m: continue
+        if conta("avviso toccato") - 1 >= 4 - m: continue
         time.sleep(2.5)
         sh("input tap 160 320")
-        aspetta("    toccato, ne restano %d" % m, lambda: conta("bianco toccato") - 1 == 4 - m and vede() == (m > 0), 20)
+        aspetta("    toccato, ne restano %d" % m, lambda: conta("avviso toccato") - 1 == 4 - m and vede() == (m > 0), 20)
     aspetta("    schermo di nuovo a riposo", lambda: not sveglio(), 30)
     n, v = conta(": beep"), lampi("VERDE")
     time.sleep(70)
     assert conta(": beep") == n and not vede(), "KO   3h. suona ancora dopo il tocco"
     aspetta("    niente piu beep, tornano i lampi verdi", lambda: lampi("VERDE") > v, 90)
     assert conta("lo schermo non si accende") == 0, "KO   3h. lampo al buio"
+    aspetta("    lampo finito", lambda: not sveglio(), 30)
+
+    # 3i. problema della cassa: rosso fisso senza suono, il tocco lo nasconde 10 minuti (qui 60 s), risolto = via da solo
+    def rosso():   # colore in un angolo dello schermo
+        d = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True).stdout
+        return tuple(d[16 + 4 * 2000:19 + 4 * 2000]) == (0xD5, 0, 0)
+    foto = lambda nome: open(os.path.join(D, nome), "wb").write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+    cassa = [{"k": "IPRATICO-X:cambio", "t": "CASSA: PREZZI MATTINA (A) NON CAMBIATI\nCambio delle 03:00: iPratico non risponde dalle 03:00\nRiprovo da solo ogni 5 minuti (ultima prova 06:25)"}]
+    n = conta(": beep")
+    spie(fisso=cassa, volume=60, beepMin=1)
+    aspetta("3i. problema della cassa: rosso fisso", lambda: vede() and sveglio() and rosso(), 60)
+    foto("rosso-cassa.png")
+    for _ in range(20):   # lo schermo si spegnerebbe dopo 15 s
+        assert vede() and sveglio(), "KO   3i. scritta rossa sparita da sola"
+        time.sleep(1.8)
+    sh("input tap 160 320")
+    aspetta("    toccata: nascosta", lambda: conta("avviso toccato IPRATICO-X:cambio") == 1 and not vede(), 15)
+    v = lampi("VERDE")
+    time.sleep(35)
+    assert not vede(), "KO   3i. tornata troppo presto"
+    aspetta("    dopo 10 minuti torna", lambda: vede() and sveglio() and rosso(), 60)
+    assert lampi("VERDE") == v, "KO   3i. lampo verde con un problema aperto"
+    assert conta(": beep") == n, "KO   3i. la scritta rossa non deve suonare"
+    spie(fisso=cassa, rosso="ORDINE NON ENTRATO\nROSSI", bianco=[{"k": "C9", "t": "NUOVA VASCHETTA CHANTILLY S\n\nLUCA BIANCHI"}], volume=60, beepMin=100)
+    for k in ("C9 1/3", "IPRATICO-X:cambio 2/3", "ordini 3/3"):
+        aspetta("    nel giro con vaschetta e ordine: " + k, lambda: conta("avviso mostrato " + k) >= 1, 60)
+    spie()
+    aspetta("    risolto: via da sola e schermo a riposo", lambda: not vede() and not sveglio(), 60)
+    v = lampi("VERDE")
+    aspetta("    e torna il verde", lambda: lampi("VERDE") > v, 120)
     aspetta("    lampo finito", lambda: not sveglio(), 30)
     sh("setprop log.tag.ROBOTB_BUIO INFO")
     comando(32, "schermo", "acceso")
