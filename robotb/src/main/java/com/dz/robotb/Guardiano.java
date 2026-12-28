@@ -339,14 +339,17 @@ public class Guardiano extends AccessibilityService {
   volatile String spiaRosso = "", zitte = "";            // zitte = chiavi degli arancioni gia toccati, "|k1|k2|"
   volatile JSONArray spiaArancio = new JSONArray();      // [{k: chiave, t: nome dell'ordine}]
   volatile JSONArray spiaBianco = new JSONArray();       // [{k: chiave, t: scritta}]: vaschette chantilly chieste dai clienti
+  volatile JSONArray spiaFisso = new JSONArray();        // [{k: chiave, t: scritta}]: problemi della suite (cassa), rosso fisso senza suono
+  volatile long fissoLetto = 0;                          // elapsedRealtime dell'ultima risposta del ponte che li portava
+  final java.util.Map<String, Long> nascosti = new java.util.HashMap<>();   // scritte rosse toccate: chiave -> fino a quando (elapsedRealtime)
   volatile int volumeBeep = 60;                          // 0-100, dal foglio del robot (BEEP_VOLUME)
   volatile long azioneUsata = -10 * 60000L;              // elapsedRealtime: ultimo comando da fuori (non le foto, che l'avviso devono vederlo)
   volatile int beepMin = 10;                             // minuti fra un beep di promemoria e l'altro, dal foglio del robot (BEEP_MIN)
-  String biancoSu = "";                                  // chiave dell'avviso bianco davanti adesso, "" = nessuno
-  String biancoUlt = "";                                 // ultimo mostrato: se il browser lavora in mezzo si riparte da li
-  int biancoPos = 0;                                     // il suo posto in elenco
-  long biancoDal = 0;                                    // elapsedRealtime da quando si vede
-  long biancoCambio = 0;                                 // elapsedRealtime da quando e un avviso DIVERSO da quello di prima: subito dopo il tocco non vale
+  String avvisoSu = "";                                  // chiave dell'avviso davanti adesso, "" = nessuno
+  String avvisoUlt = "";                                 // ultimo mostrato: se il browser lavora in mezzo si riparte da li
+  int avvisoPos = 0;                                     // il suo posto in elenco
+  long avvisoDal = 0;                                    // elapsedRealtime da quando si vede
+  long avvisoCambio = 0;                                 // elapsedRealtime da quando e un avviso DIVERSO da quello di prima: subito dopo il tocco non vale
   final java.util.Set<String> biancoVisti = new java.util.HashSet<>();   // gia annunciati col beep
   boolean eraSpento = false;                             // lo schermo era spento prima dell'avviso: dopo il tocco si rispegne
   long ultimoBeep = -10 * 60000L;
@@ -363,6 +366,9 @@ public class Guardiano extends AccessibilityService {
     spiaArancio = l == null ? new JSONArray() : l;
     JSONArray bi = x.optJSONArray("bianco");
     spiaBianco = bi == null ? new JSONArray() : bi;
+    JSONArray fi = x.optJSONArray("fisso");
+    spiaFisso = fi == null ? new JSONArray() : fi;
+    fissoLetto = SystemClock.elapsedRealtime();
     volumeBeep = Math.max(0, Math.min(100, x.optInt("volume", 60)));
     beepMin = Math.max(1, x.optInt("beepMin", 10));
     long eta = x.optLong("eta", -1);
@@ -389,8 +395,11 @@ public class Guardiano extends AccessibilityService {
     prefs.edit().putString("spieZitte", zitte).apply();
   }
 
-  // ---------- avviso bianco (23/12/2026, Daniel): un cliente ha chiesto la vaschetta di chantilly ----------
-  // Schermo acceso con la scritta finche qualcuno la tocca. Piu di uno (Daniel 23/12 13:15): a rotazione, 10 secondi l'uno, in tre toni dal bianco
+  // ---------- avvisi fissi: schermo acceso con la scritta ----------
+  // Bianco (23/12/2026, Daniel) = un cliente ha chiesto la vaschetta di chantilly: resta finche qualcuno lo tocca, con beep.
+  // Rosso (28/12/2026, Daniel) = problema della suite (prezzi in cassa non cambiati): senza suono, va via da solo quando e risolto; il tocco lo
+  // nasconde NASCOSTO_MIN minuti, se no il telefono non si potrebbe usare. Finche c'e una scritta i lampi sono fermi: l'ordine non entrato
+  // (lampo rosso) entra nel giro anche lui. Piu di uno (Daniel 23/12 13:15): a rotazione, 10 secondi l'uno, in tre toni dal bianco
   // al grigio, con "1 di 3"; un tocco toglie solo quello che si vede. Nel primo secondo e mezzo il tocco non conta: era per quello di prima.
   // Un beep quando ne arriva uno nuovo, poi un promemoria ogni beepMin minuti (ogni 30 secondi era insopportabile, Rosy 23/12).
   // Mentre il browser lavora (o arrivano comandi da fuori) la scritta si toglie e torna dopo.
@@ -405,60 +414,89 @@ public class Guardiano extends AccessibilityService {
     for (int i = 0; i < l.size(); i++) if (l.get(i).optString("k").equals(k)) return i;
     return -1;
   }
-  // true = c'e un avviso bianco aperto: niente lampi
-  boolean giroBianco() {
-    java.util.List<JSONObject> l = bianchi();
-    if (!robot || l.isEmpty()) { biancoVisti.clear(); biancoUlt = ""; biancoPos = 0; if (!biancoSu.isEmpty()) chiudiBianco(); return false; }
+  static final int NASCOSTO_MIN = 10;
+  // Problemi della suite in corso, anche nascosti. Ponte muto da troppo: non si sa piu, la scritta si toglie.
+  java.util.List<JSONObject> problemi() {
+    java.util.List<JSONObject> r = new java.util.ArrayList<>();
+    JSONArray l = spiaFisso;
+    if (SystemClock.elapsedRealtime() - fissoLetto >= Spie.VECCHIA_MS) return r;
+    for (int i = 0; i < l.length(); i++) { JSONObject o = l.optJSONObject(i); if (o != null) r.add(o); }
+    return r;
+  }
+  boolean ordiniFreschi() { return spiaOrdini > 0 && SystemClock.elapsedRealtime() - spiaOrdini < Spie.VECCHIA_MS; }
+  // Il giro delle scritte: prima i bianchi, poi i rossi.
+  java.util.List<JSONObject> avvisi() {
+    java.util.List<JSONObject> r = bianchi();
+    long ora = SystemClock.elapsedRealtime();
+    nascosti.values().removeIf(fino -> fino <= ora);
+    for (JSONObject o : problemi()) if (!nascosti.containsKey(o.optString("k"))) r.add(o);
+    if (!r.isEmpty() && ordiniFreschi() && !spiaRosso.isEmpty() && !nascosti.containsKey("ordini"))
+      try { r.add(new JSONObject().put("k", "ordini").put("t", spiaRosso)); } catch (org.json.JSONException e) { }
+    return r;
+  }
+  // true = c'e una scritta aperta: niente lampi
+  boolean giroAvvisi() {
+    java.util.List<JSONObject> l = avvisi();
+    int bianchi = robot ? bianchi().size() : 0;
+    if (bianchi == 0) biancoVisti.clear();
+    if (!robot || l.isEmpty()) { avvisoUlt = ""; avvisoPos = 0; if (!avvisoSu.isEmpty()) chiudiAvviso(); return false; }
     long ora = SystemClock.elapsedRealtime();
     boolean nuovo = false;
-    for (JSONObject o : l) nuovo |= biancoVisti.add(o.optString("k"));
-    if (nuovo || ora - ultimoBeep >= beepMin * BuildConfig.MINUTO_MS) { ultimoBeep = ora; beep(); }
+    for (JSONObject o : l.subList(0, bianchi)) nuovo |= biancoVisti.add(o.optString("k"));
+    if (bianchi > 0 && (nuovo || ora - ultimoBeep >= beepMin * BuildConfig.MINUTO_MS)) { ultimoBeep = ora; beep(); }
     if (lampo) return true;                              // finisce il lampo, poi tocca a questo
     Sorveglia.Segni s = segni;
-    if (s.lavora || s.aggiorna || ora - azioneUsata < 15000 || ora < riavvioFino) { if (!biancoSu.isEmpty()) togliVelo(); return true; }
-    boolean davanti = velo != null && !biancoSu.isEmpty();
-    int n = l.size(), p = posto(l, biancoUlt);
-    if (p < 0) p = biancoPos % n;                        // appena toccato: tocca a quello che ne ha preso il posto
-    else if (davanti && ora - biancoDal >= GIRO_MS - 2500) p = (p + 1) % n;
+    if (s.lavora || s.aggiorna || ora - azioneUsata < 15000 || ora < riavvioFino) { if (!avvisoSu.isEmpty()) togliVelo(); return true; }
+    boolean davanti = velo != null && !avvisoSu.isEmpty();
+    int n = l.size(), p = posto(l, avvisoUlt);
+    if (p < 0) p = avvisoPos % n;                        // appena toccato: tocca a quello che ne ha preso il posto
+    else if (davanti && ora - avvisoDal >= GIRO_MS - 2500) p = (p + 1) % n;
     JSONObject o = l.get(p);
-    String k = o.optString("k"), t = (n > 1 ? (p + 1) + " di " + n + "\n\n" : "") + o.optString("t") + "\n\nTocca = fatto";
+    boolean rosso = p >= bianchi;
+    String k = o.optString("k"), t = (n > 1 ? (p + 1) + " di " + n + "\n\n" : "") + o.optString("t") + (rosso ? "\n\nTocca = nascondi per " + NASCOSTO_MIN + " minuti" : "\n\nTocca = fatto");
     boolean spento = !schermoAcceso();
     if (!davanti) {
-      mostraVelo(Spie.Colore.BIANCO, t);
-      velo.setOnClickListener(x -> toccatoBianco());
+      mostraVelo(Spie.Colore.AVVISO, t);
+      velo.setOnClickListener(x -> toccatoAvviso());
       if (spento) eraSpento = true;
       tieniAcceso();
     } else {
       if (!t.contentEquals(velo.getText())) velo.setText(t);
       if (spento) tieniAcceso();
     }
-    velo.setBackgroundColor(Spie.grigio(p, n));
-    if (!davanti || !k.equals(biancoSu)) { biancoDal = ora; Log.i(TAG, "bianco mostrato " + k + " " + (p + 1) + "/" + n); }
-    if (!k.equals(biancoUlt)) biancoCambio = ora;
-    biancoSu = biancoUlt = k;
-    biancoPos = p;
+    velo.setBackgroundColor(rosso ? Spie.Colore.ROSSO.tinta : Spie.grigio(p, bianchi));
+    velo.setTextColor(rosso ? android.graphics.Color.WHITE : android.graphics.Color.BLACK);
+    if (!davanti || !k.equals(avvisoSu)) { avvisoDal = ora; Log.i(TAG, "avviso mostrato " + k + " " + (p + 1) + "/" + n); }
+    if (!k.equals(avvisoUlt)) avvisoCambio = ora;
+    avvisoSu = avvisoUlt = k;
+    avvisoPos = p;
     return true;
   }
-  void toccatoBianco() {
-    if (biancoSu.isEmpty() || SystemClock.elapsedRealtime() - biancoCambio < TOCCO_MS) { Log.i(TAG, "bianco: tocco troppo presto"); return; }
-    String k = biancoSu;
+  void toccatoAvviso() {
+    if (avvisoSu.isEmpty() || SystemClock.elapsedRealtime() - avvisoCambio < TOCCO_MS) { Log.i(TAG, "avviso: tocco troppo presto"); return; }
+    String k = avvisoSu;
     java.util.List<JSONObject> l = bianchi();
     int p = posto(l, k);
-    if (p >= 0) nota = "fatto " + l.get(p).optString("t").replaceAll("\\s+", " ") + " " + new java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(new java.util.Date());
-    zitta(k);
-    Log.i(TAG, "bianco toccato " + k);
-    if (bianchi().isEmpty()) chiudiBianco(); else { togliVelo(); h.postDelayed(this::giroBianco, 800); }
+    if (p >= 0) {
+      nota = "fatto " + l.get(p).optString("t").replaceAll("\\s+", " ") + " " + new java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(new java.util.Date());
+      zitta(k);
+    } else {                                             // rosso: chi lo tocca vuole usare il telefono, lo schermo resta acceso
+      nascosti.put(k, SystemClock.elapsedRealtime() + NASCOSTO_MIN * BuildConfig.MINUTO_MS);
+      eraSpento = false;
+    }
+    Log.i(TAG, "avviso toccato " + k);
+    if (avvisi().isEmpty()) chiudiAvviso(); else { togliVelo(); h.postDelayed(this::giroAvvisi, 800); }
   }
   void tieniAcceso() {
     if (lampoWl != null && lampoWl.isHeld()) lampoWl.release();
-    lampoWl = accendi(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "robotb:bianco", 0);
+    lampoWl = accendi(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "robotb:avviso", 0);
   }
   // Tutto a riposo: se lo schermo era spento si rispegne come dopo un lampo (solo a browser libero).
-  void chiudiBianco() {
+  void chiudiAvviso() {
     boolean spegni = eraSpento;
     eraSpento = false;
     if (velo == null || !spegni) { togliVelo(); return; }
-    biancoSu = "";
+    avvisoSu = "";
     lampo = true;
     fineLampo(0);
   }
@@ -480,7 +518,7 @@ public class Guardiano extends AccessibilityService {
     Sorveglia.Segni s = segni;
     long etaPonte = ora - (ponteOk > 0 ? ponteOk : acceso0);
     return Spie.scegli(robot, s, regole.sano(s, etaPonte < 90000), regole.guastoDaMs(ora), etaPonte, BuildConfig.MINUTO_MS,
-      spiaOrdini == 0 ? -1 : ora - spiaOrdini, spiaRosso, arancio(), inCarica());
+      spiaOrdini == 0 ? -1 : ora - spiaOrdini, problemi().isEmpty() ? spiaRosso : "PROBLEMA", arancio(), inCarica());   // scritta nascosta col tocco: mai verde
   }
   boolean schermoAcceso() { return ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive(); }
 
@@ -488,7 +526,7 @@ public class Guardiano extends AccessibilityService {
     @Override public void run() {
       h.postDelayed(this, 5000);
       try {
-        if (giroBianco()) return;
+        if (giroAvvisi()) return;
         if (velo != null || segni.lavora || Build.VERSION.SDK_INT < 28 || schermoAcceso()) return;
         Spie.Colore c = coloreSpia();
         long ora = SystemClock.elapsedRealtime();
@@ -551,9 +589,9 @@ public class Guardiano extends AccessibilityService {
     togliVelo();
     android.widget.TextView v = new android.widget.TextView(this);
     v.setBackgroundColor(c.tinta);
-    v.setTextColor(c == Spie.Colore.BIANCO ? android.graphics.Color.BLACK : android.graphics.Color.WHITE);
+    v.setTextColor(android.graphics.Color.WHITE);
     v.setTextSize(26);
-    if (c == Spie.Colore.BIANCO && Build.VERSION.SDK_INT >= 26) v.setAutoSizeTextTypeUniformWithConfiguration(18, 46, 1, android.util.TypedValue.COMPLEX_UNIT_SP);   // piu grande che ci sta
+    if (c == Spie.Colore.AVVISO && Build.VERSION.SDK_INT >= 26) v.setAutoSizeTextTypeUniformWithConfiguration(18, 46, 1, android.util.TypedValue.COMPLEX_UNIT_SP);   // piu grande che ci sta
     v.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
     v.setGravity(android.view.Gravity.CENTER);
     v.setPadding(40, 40, 40, 40);
@@ -562,7 +600,7 @@ public class Guardiano extends AccessibilityService {
     WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       android.graphics.PixelFormat.OPAQUE);
-    if (c == Spie.Colore.BIANCO) p.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;   // resta acceso finche qualcuno lo tocca
+    if (c == Spie.Colore.AVVISO) p.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;   // resta acceso finche qualcuno lo tocca
     p.setTitle("SPIA " + c);
     p.screenBrightness = Spie.LUCE;
     if (Build.VERSION.SDK_INT >= 28) p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -572,7 +610,7 @@ public class Guardiano extends AccessibilityService {
   }
   void togliVelo() {
     lampo = false;
-    biancoSu = "";
+    avvisoSu = "";
     h.removeCallbacks(viaVelo);
     if (lampoWl != null && lampoWl.isHeld()) lampoWl.release();
     if (velo == null) return;
@@ -588,7 +626,7 @@ public class Guardiano extends AccessibilityService {
         Bundle b = chiama(BROWSER + ".robot", "occupato", null);
         if (b == null || b.getBoolean("occupato", true)) return;
         h.post(() -> {
-          if (velo != null || !schermoAcceso() || SystemClock.elapsedRealtime() - schermoUsato < 15000 || coloreSpia() != Spie.Colore.ARANCIO || !bianchi().isEmpty()) return;
+          if (velo != null || !schermoAcceso() || SystemClock.elapsedRealtime() - schermoUsato < 15000 || coloreSpia() != Spie.Colore.ARANCIO || !avvisi().isEmpty()) return;
           mostraVelo(Spie.Colore.ARANCIO, "MANCA LA FOTO\n\n" + arancio() + "\n\nTocca per far smettere");
           h.postDelayed(viaVelo, 60000);
         });
