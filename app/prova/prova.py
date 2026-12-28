@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Prova di APPINSTALL-X su un telefono Android simulato: un campo file con "capture" apre la fotocamera e la foto arriva alla pagina.
+"""Prova di APPINSTALL-X su un telefono Android simulato: in DISPENSA un campo file con "capture" apre la fotocamera e la foto arriva alla pagina; nelle altre app resta la scelta dei file.
 
-Uso: prova.py APK CARTELLA_ESITI   (APK debug compilato con -PappId=prova -PappUrl=http://10.0.2.2:8766/)
+Uso: prova.py APK CARTELLA_ESITI   (APK debug compilato con -PappId=dz-app -PappUnico=true)
 """
-import http.server, os, re, subprocess, sys, threading, time
+import http.server, json, os, re, subprocess, sys, threading, time
 
 APK, D = sys.argv[1:3]
-APP = "com.dz.install.prova"
+APP = "com.dz.install.dz_app"
 os.makedirs(D, exist_ok=True)
 foto = []
+ELENCO = [{"id": i, "nome": n, "url": "http://10.0.2.2:8766/", "colore": "#534AB7", "k": "PROV-APRO-VAAA"}
+          for i, n in (("dispensa-di-yari", "DISPENSA"), ("altra-app", "ALTRA"))]
 
 # «Scatta» = stesso campo di DISPENSA; «Galleria» = campo senza capture, deve restare la scelta dei file.
 PAGINA = b"""<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Prova</title>
@@ -35,8 +37,8 @@ class S(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def adb(*a, ok=True):
-    r = subprocess.run(["adb", *a], capture_output=True, text=True, timeout=180)
+def adb(*a, ok=True, entra=None):
+    r = subprocess.run(["adb", *a], input=entra, capture_output=True, text=True, timeout=180)
     if ok and r.returncode:
         raise SystemExit("adb %s: %s %s" % (" ".join(a), r.stdout, r.stderr))
     return r.stdout.strip()
@@ -89,7 +91,17 @@ print("     fotocamera del telefono simulato:", cam, flush=True)
 for p in ("CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
     sh("pm grant %s android.permission.%s" % (cam, p), ok=False)
 adb("logcat", "-c", ok=False)
-sh("am start -W -n %s/com.dz.install.MainActivity" % APP)
+prefs = '<?xml version="1.0" encoding="utf-8"?><map><string name="apps">%s</string></map>' % json.dumps(ELENCO).replace('"', "&quot;")
+adb("shell", "run-as %s sh -c 'mkdir -p shared_prefs && cat > shared_prefs/cfg.xml'" % APP, entra=prefs)
+
+
+def apri(nome):
+    sh("am force-stop " + APP)
+    sh("am start -W -n %s/com.dz.install.MainActivity" % APP)
+    tocca(aspetta("elenco delle app: " + nome, lambda: trova(r'text="%s"' % nome), 90))
+
+
+apri("DISPENSA")
 scatta = aspetta("pagina aperta", lambda: trova(r'(text|content-desc)="SCATTA'), 90)
 schermata("1-pagina")
 
@@ -118,5 +130,10 @@ schermata("4-foto")
 tocca(aspetta("   pagina di nuovo davanti", lambda: trova(r'(text|content-desc)="GALLERIA'), 30))
 aspetta("5. senza capture resta la scelta dei file", lambda: davanti() and APP not in davanti() and cam not in davanti(), 30)
 schermata("5-galleria")
+
+apri("ALTRA")
+tocca(aspetta("   pagina di un'altra app", lambda: trova(r'(text|content-desc)="SCATTA'), 90))
+aspetta("6. nelle altre app «Scatta» resta la scelta dei file", lambda: davanti() and APP not in davanti() and cam not in davanti(), 30)
+schermata("6-altra-app")
 assert APP not in sh("logcat -d -b crash", ok=False), "KO   l'app si e chiusa"
 print("TUTTO OK", flush=True)

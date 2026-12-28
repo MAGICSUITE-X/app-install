@@ -62,6 +62,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.Locale;
 import org.json.JSONArray;
@@ -197,6 +199,8 @@ public class MainActivity extends Activity {
   ValueCallback<Uri[]> sceltaFile;
   static final int SCELTA_FILE = 4711;
   static final int SCATTO = 4712;
+  /** App dove un campo foto con "capture" apre la fotocamera. Le altre tengono la scelta dei file: ORDINI-X ci carica anche immagini gia fatte. */
+  static final List<String> CON_FOTOCAMERA = Arrays.asList("dispensa-di-yari");
   Uri scatto;
 
   // Copertura con la schermata di attesa: resta finche il banner non e nascosto.
@@ -830,7 +834,7 @@ public class MainActivity extends Activity {
       public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams fp) {
         if (sceltaFile != null) sceltaFile.onReceiveValue(null);
         sceltaFile = cb;
-        if (fp.isCaptureEnabled() && fotocamera(fp)) return true;
+        if (CON_FOTOCAMERA.contains(corrente) && fp.isCaptureEnabled() && fotocamera(fp)) return true;
         try {
           Intent i = fp.createIntent();
           i.addCategory(Intent.CATEGORY_OPENABLE);
