@@ -78,7 +78,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class BrowserActivity extends Activity {
-  static BrowserActivity attiva; // per lo STOP della notifica (AbxServizio)
+  static volatile BrowserActivity attiva; // per lo STOP della notifica (AbxServizio)
   static final int SFONDO = 0xFF0E1A2B, AZZURRO = 0xFF4FC3F7, ROSSO = 0xFFD32F2F, GRIGIO = 0xFF37474F;
   // Zoom con due dita anche sui siti che lo bloccano (meta viewport con user-scalable=no o maximum-scale=1).
   static final String ZOOM = "(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';(document.head||document.documentElement).appendChild(m);}"
@@ -94,8 +94,11 @@ public class BrowserActivity extends Activity {
   Button bCondividi, bStop, bDesktop;
   TextView sopra;
   String pagina = "";
-  boolean condividi = false, eseguo = false, chiedo = false, statoDaMandare = false, carica = false;
+  volatile boolean condividi = false; // letto anche da RobotStato (ROBOT CONTROLLORE)
+  boolean chiedo = false, statoDaMandare = false, carica = false;
+  volatile boolean eseguo = false; // letto anche dal filo di Aggiornamento (robot B)
   JSONObject corrente = null;
+  long ultimoPasso = 0; // 17/12/2026: ultimo segno di avanzamento dei comandi (guardia contro il robot appeso)
   // Velocita (07/12/2026, richiesta utente): pausa [min, max] in secondi tra un comando e l'altro, scelta nella pagina dell'app
   // (🐇 0, 🐢 1-2,5, 🐌 3-5); arriva con i comandi. Ponte vecchio senza "pausa" = nessuna pausa, come prima.
   double pausaMin = 0, pausaMax = 0;
@@ -116,6 +119,7 @@ public class BrowserActivity extends Activity {
     if (versione(salvata) > versione(pagina)) pagina = salvata;
     h.postDelayed(aggiornaPagina, 5000);
     attiva = this;
+    vivoGiro = vivoPagina = vivoPonte = SystemClock.elapsedRealtime();
     Intent in = getIntent();
     if (in != null && in.getStringExtra("ponte") != null) prefs.edit().putString("ponte", in.getStringExtra("ponte")).putString("pin", in.getStringExtra("pin"))
       .putBoolean("robot", in.getBooleanExtra("robot", false)).apply();
@@ -173,7 +177,7 @@ public class BrowserActivity extends Activity {
         return !("http".equals(sc) || "https".equals(sc)); // altri schemi (intent:, tel:, ...) non si aprono
       }
       @Override
-      public void onPageStarted(WebView v, String u, Bitmap f) { carica = true; if (!indirizzo.hasFocus()) indirizzo.setText(u); }
+      public void onPageStarted(WebView v, String u, Bitmap f) { carica = true; caricaDal = 0; if (!indirizzo.hasFocus()) indirizzo.setText(u); }
       @Override
       public void onPageFinished(WebView v, String u) {
         carica = false;
@@ -188,6 +192,10 @@ public class BrowserActivity extends Activity {
       }
     });
     mezzo.addView(web, new FrameLayout.LayoutParams(-1, -1));
+    dito = new android.widget.ImageView(this);
+    dito.setImageResource(R.drawable.impronta);
+    dito.setVisibility(View.GONE);
+    mezzo.addView(dito, new FrameLayout.LayoutParams(-2, -2));
     sopra = new TextView(this);
     sopra.setBackgroundColor(0xE0000000);
     sopra.setTextColor(AZZURRO);
@@ -232,6 +240,9 @@ public class BrowserActivity extends Activity {
 
   // ---------- modalita ROBOT ----------
   boolean robot() { return prefs.getBoolean("robot", false); }
+  static String idTelefono(android.content.Context c) {
+    try { String a = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID); return a == null ? "" : a; } catch (Exception e) { return ""; }
+  }
 
   // All'apertura: CONDIVIDI acceso da solo; la prima volta (o se manca qualcosa) la configurazione del telefono.
   void avviaRobot() {
@@ -265,6 +276,8 @@ public class BrowserActivity extends Activity {
       (Rientro.impostato(prefs) ? (rientroFermo ? "✗ Rientro backoffice FERMO (2 tentativi falliti): tocca per correggere" : "✓ Rientro da solo nel backoffice (tocca per cambiare)")
         : "✗ Rientro da solo nel backoffice: tocca e scrivi utente e password"),
       "♪ Suono allarme: " + nomeSuono() + " (tocca per cambiare)",
+      // 17/12/2026: robot B (Guardiano.java), da accendere una volta in Accessibilita
+      (Guardiano.passivo() ? "✓ Robot controllore acceso (app separata)" : Guardiano.attivo != null ? "✓ Robot B acceso (foto e tocchi anche col browser bloccato)" : "✗ Robot B spento: tocca, poi APPINSTALL-X ROBOT B > attiva"),
       "Esci dalla modalita robot"
     };
     new AlertDialog.Builder(this)
@@ -288,7 +301,8 @@ public class BrowserActivity extends Activity {
           } else if (i == 4) { prefs.edit().putBoolean("schermo", !prefs.getBoolean("schermo", true)).apply(); schermo(); pannelloRobot(); }
           else if (i == 5) impostaRientro();
           else if (i == 6) scegliSuono();
-          else if (i == 7) esciRobot();
+          else if (i == 7) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+          else if (i == 8) esciRobot();
         } catch (Exception e) { avviso("Non riesco ad aprire questa impostazione: " + e.getMessage()); }
       })
       .setNegativeButton("Chiudi", null)
@@ -325,12 +339,18 @@ public class BrowserActivity extends Activity {
   void schermo() {
     svegliaAccendi();
     boolean on = robot() && prefs.getBoolean("schermo", true);
-    android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
     if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    lp.screenBrightness = on ? 0.01f : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-    getWindow().setAttributes(lp);
+    luce();
     if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(on); setTurnScreenOn(on); }
+  }
+  // 22/12/2026 (Daniel: schermo al minimo quando e acceso, "quando c'e l'avviso arancione o allarmi puo anche aumentare la luminosita"):
+  // piena luce solo col velo rosso o arancio davanti; poi torna quella del telefono (tenuta al minimo) o quella dello schermo sempre acceso.
+  void luce() {
+    android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+    lp.screenBrightness = allarmeSuona ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+      : robot() && prefs.getBoolean("schermo", true) ? 0.01f : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+    getWindow().setAttributes(lp);
   }
 
   // ---------- allarme (16/12/2026, richiesta Daniel) ----------
@@ -346,6 +366,7 @@ public class BrowserActivity extends Activity {
   TextView velo;
   void pontoOk() {
     ultimoPonteOk = SystemClock.uptimeMillis();
+    vivoPonte = SystemClock.elapsedRealtime();
     allarmeZittito = false;
     if (allarmeSuona && allarmeDaPonte) allarme(false, "", false);
   }
@@ -371,6 +392,8 @@ public class BrowserActivity extends Activity {
         addContentView(velo, new FrameLayout.LayoutParams(-1, -1));
       }
       velo.setText("ALLARME ROBOT\n\n" + perche + "\n\nTocca per spegnere");
+      velo.setBackgroundColor(0xEED50000);
+      velo.clearAnimation();
       velo.setVisibility(View.VISIBLE);
       velo.bringToFront();
       if (!allarmeSuona) {
@@ -397,12 +420,14 @@ public class BrowserActivity extends Activity {
         } catch (Exception e) { }
       }
       allarmeSuona = true;
+      luce();
     } else {
       try { if (suono != null) suono.stop(); } catch (Exception e) { }
       suono = null;
-      if (velo != null) velo.setVisibility(View.GONE);
+      if (velo != null) { velo.clearAnimation(); velo.setVisibility(View.GONE); }
       allarmeSuona = false;
       allarmeDaPonte = false;
+      luce();
     }
   }
   // 16/12/2026 (Daniel: "aggiungi anche suono allarme"): suono scelto dal tasto ⚙ (selettore suoni di Android), salvato in prefs.
@@ -479,12 +504,24 @@ public class BrowserActivity extends Activity {
           if (j == null) continue;
           boolean ok;
           String msg = "";
-          try { Stampa.comanda(j); ok = true; fatte++; } catch (Exception e) { ok = false; msg = String.valueOf(e.getMessage()); ultimoErrore = msg; }
+          // 23/12/2026: esito perso per strada (rete caduta) = PRINT-X la rimanda; gia uscita, si risponde solo "fatta". Mai due biglietti uguali.
+          String chi = j.optString("id"), uscite = prefs.getString("stampate", "");
+          boolean gia = !chi.isEmpty() && uscite.contains("," + chi + ",");
+          try {
+            if (!gia) {
+              Stampa.comanda(j);
+              fatte++;
+              String x = (uscite.isEmpty() ? "," : uscite) + chi + ",";
+              if (x.length() > 4000) x = x.substring(x.indexOf(',', x.length() - 3500));
+              prefs.edit().putString("stampate", x).commit();
+            }
+            ok = true;
+          } catch (Exception e) { ok = false; msg = String.valueOf(e.getMessage()); ultimoErrore = msg; }
           try {
             JSONObject es = new JSONObject();
             es.put("id", j.optString("id"));
             es.put("ok", ok);
-            es.put("msg", ok ? "stampata dal robot" : msg);
+            es.put("msg", gia ? "gia stampata dal robot" : ok ? "stampata dal robot" : msg);
             manda(es, "stampa_esito", null, stampaPonte);
           } catch (Exception e) { }
         }
@@ -506,7 +543,7 @@ public class BrowserActivity extends Activity {
   // Dal giro (ogni 500 ms), solo quando non ci sono comandi in corso. Robot sempre; telefono di Daniel (14/12, richiesta utente)
   // solo se ha scritto utente e password col tasto 🔑, anche con CONDIVIDI spento.
   void controllaRientro() {
-    if (!(robot() || Rientro.impostato(prefs)) || eseguo || corrente != null || !coda.isEmpty() || carica) return;
+    if (!(robot() || Rientro.impostato(prefs)) || eseguo || corrente != null || !coda.isEmpty() || caricaVera()) return;
     String u = web.getUrl();
     long ora = SystemClock.uptimeMillis();
     if (u == null || !Rientro.pagina(u)) {
@@ -751,10 +788,49 @@ public class BrowserActivity extends Activity {
     else { sopra.setText("CLAUDE: " + t); sopra.setVisibility(View.VISIBLE); }
   }
 
+  // 18/12/2026 (Daniel: "ogni volta che deve fare un'operazione si riaccende lui da solo lo schermo per il tempo necessario"):
+  // col robot a schermo spento (opzione schermo sempre acceso tolta), mentre lavora (comando in corso o in coda) tiene lo
+  // schermo acceso al minimo e lo lascia spegnere 15 s dopo l'ultimo comando. Sicurezza: al massimo 10 minuti di fila.
+  PowerManager.WakeLock lavoroWl;
+  long lavoroFine = 0;
+  @SuppressWarnings("deprecation")
+  void accendi(long ms) {   // chiesto dal ROBOT CONTROLLORE (RobotStato "sveglia"): lampi, avvisi, foto, tocchi
+    try {
+      ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "dzinstall:controllore").acquire(ms);
+    } catch (Exception e) { }
+  }
+  // 23/12/2026 (Daniel: "e fermo e la luce non si spegne"): una pagina che non dice mai di aver finito non puo tenere acceso lo schermo
+  // per sempre, vale al massimo un minuto. caricaDal lo aggiorna il giro (0 = non carica, o pagina appena partita).
+  static final long CARICA_MAX = 60000;
+  long caricaDal = 0;
+  boolean caricaVera() { return carica && (caricaDal == 0 || SystemClock.uptimeMillis() - caricaDal < CARICA_MAX); }
+  boolean occupato() { return eseguo || corrente != null || !coda.isEmpty() || caricaVera(); }
+  @SuppressWarnings("deprecation")
+  void schermoLavoro() {
+    if (!robot()) return;
+    long ora = SystemClock.uptimeMillis();
+    if (!carica) caricaDal = 0; else if (caricaDal == 0) caricaDal = ora;
+    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+    if (occupato()) {
+      lavoroFine = ora + 15000;
+      if (lavoroWl != null && lavoroWl.isHeld() && !pm.isInteractive()) lavoroWl.release();   // spento da altri (lampo, tasto): si riaccende
+      if (lavoroWl == null || !lavoroWl.isHeld()) {
+        lavoroWl = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE, "dzinstall:lavoro");
+        lavoroWl.setReferenceCounted(false);
+        lavoroWl.acquire(10 * 60 * 1000L);
+      }
+    } else if (lavoroWl != null && lavoroWl.isHeld() && ora > lavoroFine) {
+      lavoroWl.release();
+    }
+  }
+
   // Ogni 500 ms: stato (pagina nuova o cambiata) e comandi.
   final Runnable giro = new Runnable() {
     @Override
     public void run() {
+      vivoGiro = SystemClock.elapsedRealtime();
+      try { battitoPagina(); } catch (Exception e) { }
+      try { schermoLavoro(); } catch (Exception e) { }
       try { controllaRientro(); } catch (Exception e) { }
       try { controllaAllarme(); } catch (Exception e) { }
       try { passo(); } catch (Exception e) { /* il giro non si ferma */ }
@@ -762,11 +838,25 @@ public class BrowserActivity extends Activity {
     }
   };
 
+  // 22/12/2026: segni di vita letti dal ROBOT CONTROLLORE (RobotStato.java). Tre orologi: il giro dell'app, la pagina (ogni 5 s un
+  // calcolo minimo: se la pagina e bloccata la risposta non torna) e l'ultima risposta buona del ponte.
+  static volatile long vivoGiro, vivoPagina, vivoPonte;
+  long ultimaDomandaPagina = 0;
+  void battitoPagina() {
+    long ora = SystemClock.elapsedRealtime();
+    if (ora - ultimaDomandaPagina < 5000) return;
+    ultimaDomandaPagina = ora;
+    web.evaluateJavascript("1", r -> vivoPagina = SystemClock.elapsedRealtime());
+  }
+
   void passo() {
     if (!condividi) return;
     giroStampe();
     long ora = SystemClock.uptimeMillis();
     if (robot() && ora - ultimoBattito >= BATTITO_MS) { ultimoBattito = ora; statoDaMandare = true; } // battito del robot
+    // 17/12/2026: guardia generale. Occupato da piu di 3 minuti senza nessun passo avanti = appeso: il blocco si chiude
+    // ("annullato: robot appeso") e si torna a chiedere comandi e a mandare il battito.
+    if (eseguo && ultimoPasso > 0 && ora - ultimoPasso > 180000) { ultimoPasso = ora; annullaCoda("robot appeso, ripartito da solo"); segnale("robot appeso: ripartito da solo", false); fineBlocco(); }
     if (!eseguo && (statoDaMandare || ora - ultimoControllo >= CONTROLLO_MS)) {
       boolean forza = statoDaMandare;
       statoDaMandare = false;
@@ -774,7 +864,10 @@ public class BrowserActivity extends Activity {
       mandaStato(forza, "");
     }
     long ogni = ora - ultimoComando > LENTO_DOPO_MS ? COMANDI_LENTO_MS : COMANDI_MS;
-    if (!eseguo && !chiedo && coda.isEmpty() && rientroInviato == 0 && ora - ultimiComandi >= ogni) { // durante il rientro niente comandi nuovi
+    // 17/12/2026 (lavori OX85r3/OX69 "persi"): con CONDIVIDI spento niente richiesta di comandi. Prima il ponte li segnava IN CORSO
+    // e qui la risposta si buttava via (sotto: if (!condividi) return): il lavoro restava preso da nessuno per 10 minuti.
+    // Revisione 17/12: mentre il robot B controlla/installa l'APK nuovo niente lavori nuovi (l'installazione chiude l'app a meta ordine).
+    if (condividi && !eseguo && !chiedo && coda.isEmpty() && rientroInviato == 0 && !Aggiornamento.inCorso() && ora - ultimiComandi >= ogni) { // durante il rientro niente comandi nuovi
       ultimiComandi = ora;
       chiedo = true;
       manda(new JSONObject(), "comandi", r -> {
@@ -815,6 +908,56 @@ public class BrowserActivity extends Activity {
     });
   }
 
+  // 23/12/2026 (Daniel: "un'improntina digitalina piccolina che tocca", per divertimento): dove il robot clicca compare per un attimo.
+  // Sta sopra la pagina, non dentro: la pagina non cambia (testi e attesa automatica) e i tocchi passano. Punto = frazioni della pagina visibile.
+  static final long IMPRONTA_MS = BuildConfig.DEBUG ? 6000 : 2000;   // nella prova resta di piu, per vederla
+  static final long TOCCO_FOTO_MS = 8000;   // nelle foto (ROBOT, SCHERMO) si vede l'ultimo tocco, se e di pochi secondi fa
+  android.widget.ImageView dito;
+  static volatile long toccoOra = -TOCCO_FOTO_MS;           // elapsedRealtime dell'ultimo tocco
+  static volatile float toccoX, toccoY;                     // punto dello schermo intero (pixel), per le foto del controllore
+  float ditoX, ditoY;                                       // lo stesso punto dentro la WebView
+  final Runnable viaImpronta = () -> dito.setVisibility(View.GONE);
+  void mostraImpronta(JSONArray p) {
+    if (p == null || p.length() != 2) return;
+    double x = p.optDouble(0), y = p.optDouble(1);
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+    android.graphics.drawable.Drawable d = dito.getDrawable();
+    ditoX = (float) (x * web.getWidth());
+    ditoY = (float) (y * web.getHeight());
+    int[] su = new int[2];
+    web.getLocationOnScreen(su);
+    toccoX = su[0] + ditoX;
+    toccoY = su[1] + ditoY;
+    toccoOra = SystemClock.elapsedRealtime();
+    dito.setTranslationX((float) (web.getLeft() + x * web.getWidth()) - d.getIntrinsicWidth() / 2f);
+    dito.setTranslationY((float) (web.getTop() + y * web.getHeight()) - d.getIntrinsicHeight() / 2f);
+    dito.setVisibility(View.VISIBLE);
+    h.removeCallbacks(viaImpronta);
+    h.postDelayed(viaImpronta, IMPRONTA_MS);
+  }
+  void segnaTocco(Bitmap b) {
+    if (SystemClock.elapsedRealtime() - toccoOra > TOCCO_FOTO_MS) return;
+    try {
+      android.graphics.drawable.Drawable d = getDrawable(R.drawable.impronta).mutate();
+      int w = d.getIntrinsicWidth(), hh = d.getIntrinsicHeight(), x = Math.round(ditoX) - w / 2, y = Math.round(ditoY) - hh / 2;
+      d.setBounds(x, y, x + w, y + hh);
+      d.setAlpha(170);
+      d.draw(new Canvas(b));
+    } catch (Exception e) { /* e solo un disegno */ }
+  }
+  // Esegue il comando e segna dove e arrivato il primo tocco (campo "p" della risposta). Se scrive in un campo o sceglie una voce non c'e
+  // un tocco: vale il centro del campo.
+  static String conImpronta(String a) {
+    return ";(function(){var q=null,f=function(v){try{if(q)return;var x=v.clientX,y=v.clientY,w=window.visualViewport;"
+      + "if(!x&&!y){var t=v.target,s=t.nextElementSibling;if(t.tagName==='SELECT'&&s&&s.classList.contains('select2'))t=s;"
+      + "var b=t.getBoundingClientRect();if(!b.width&&!b.height)return;x=b.left+b.width/2;y=b.top+b.height/2}"
+      + "q=w?[(x-w.offsetLeft)/w.width,(y-w.offsetTop)/w.height]:[x/innerWidth,y/innerHeight]}catch(e){}};"
+      + "var ev=['pointerdown','click','focusin','input'];ev.forEach(function(n){addEventListener(n,f,true)});"
+      + "var r=ABX.esegui(" + a + ");"
+      + "ev.forEach(function(n){removeEventListener(n,f,true)});"
+      + "if(r&&q)r.p=q;return JSON.stringify(r)})()";
+  }
+
   interface Foto { void fatto(String b64); }
 
   // Foto della WebView: JPEG lato lungo max 1080 px, qualita 60.
@@ -825,13 +968,15 @@ public class BrowserActivity extends Activity {
     int w = web.getWidth(), hh = web.getHeight();
     if (w <= 0 || hh <= 0) { f.fatto(null); return; }
     Bitmap b = Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888);
+    final Rect salta = dito.getVisibility() != View.VISIBLE ? new Rect()   // l'improntina davanti non deve far sembrare buona una foto tutta grigia
+      : new Rect((int) ditoX - dp(28), (int) ditoY - dp(34), (int) ditoX + dp(28), (int) ditoY + dp(34));
     if (Build.VERSION.SDK_INT >= 26) {
       int[] p = new int[2];
       web.getLocationInWindow(p);
       try {
         PixelCopy.request(getWindow(), new Rect(p[0], p[1], p[0] + w, p[1] + hh), b, res -> {
           // 12/12/2026: a schermo spento PixelCopy riesce ma da un'immagine tutta grigia: allora si prova col disegno della WebView.
-          if (res == PixelCopy.SUCCESS && !uniforme(b)) f.fatto(jpeg(b)); else f.fatto(disegna(Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888)));
+          if (res == PixelCopy.SUCCESS && !uniforme(b, salta)) f.fatto(jpeg(b)); else f.fatto(disegna(Bitmap.createBitmap(w, hh, Bitmap.Config.ARGB_8888)));
         }, h);
         return;
       } catch (Exception e) { /* si prova col disegno */ }
@@ -839,10 +984,15 @@ public class BrowserActivity extends Activity {
     f.fatto(disegna(b));
   }
   // Immagine di un solo colore (controllo su una griglia 12x12): foto non riuscita.
-  static boolean uniforme(Bitmap b) {
+  static boolean uniforme(Bitmap b, Rect salta) {
     try {
-      int w = b.getWidth(), hh = b.getHeight(), c0 = b.getPixel(w / 2, hh / 2);
-      for (int i = 1; i < 12; i++) for (int j = 1; j < 12; j++) if (b.getPixel(w * i / 12, hh * j / 12) != c0) return false;
+      int w = b.getWidth(), hh = b.getHeight(), c0 = 0;
+      boolean primo = true;
+      for (int i = 1; i < 12; i++) for (int j = 1; j < 12; j++) {
+        if (salta.contains(w * i / 12, hh * j / 12)) continue;
+        int c = b.getPixel(w * i / 12, hh * j / 12);
+        if (primo) { c0 = c; primo = false; } else if (c != c0) return false;
+      }
       return true;
     } catch (Exception e) { return false; }
   }
@@ -855,6 +1005,7 @@ public class BrowserActivity extends Activity {
     } catch (Exception e) { return null; }
   }
   String jpeg(Bitmap b) {
+    segnaTocco(b);
     float k = Math.min(1f, 1080f / Math.max(b.getWidth(), b.getHeight()));
     Bitmap x = k < 1f ? Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true) : b;
     ByteArrayOutputStream o = new ByteArrayOutputStream();
@@ -870,9 +1021,18 @@ public class BrowserActivity extends Activity {
     if (c == null) { fineBlocco(); return; }
     eseguo = true;
     corrente = c;
+    ultimoPasso = SystemClock.uptimeMillis();
     String cmd = c.optString("cmd"), testo = c.optString("testo");
     Object n = c.opt("n");
     boolean conN = n != null && n != JSONObject.NULL && !String.valueOf(n).trim().isEmpty();
+    // 17/12/2026 (Daniel: "questa cosa non puo succedere"): il 16/12 alle 23:21 un "attendi" dopo "pulisci" ha chiesto alla pagina mentre si
+    // ricaricava; la risposta non e mai tornata e il robot e rimasto "occupato" tutta la notte. Ogni comando ha ora un tempo massimo:
+    // passato quello, ERRORE "bloccato" e si va avanti (i comandi dopo del blocco si saltano come per ogni errore).
+    long limite = 45000;
+    if ("attendi".equals(cmd) || "waitfor".equals(cmd)) { long mx = 15000; try { if (conN) mx = Math.max(1, Math.min(60, Long.parseLong(String.valueOf(n).trim()))) * 1000; } catch (Exception e) { } limite = mx + 15000; }
+    else if ("wait".equals(cmd)) { long ms = 1000; try { ms = Math.max(0, Math.min(30000, Long.parseLong(testo.trim()))); } catch (Exception e) { } limite = ms + 15000; }
+    final long lim = limite;
+    h.postDelayed(() -> { if (corrente == c) fine(c, false, "bloccato: nessuna risposta della pagina in " + (lim / 1000) + " s"); }, lim);
     mostra(cmd + (conN ? " " + (String.valueOf(n).trim().matches("\\d+") ? "#" : "") + n : "") + (testo.isEmpty() ? "" : " \"" + (testo.length() > 40 ? testo.substring(0, 40) + "…" : testo) + "\""));
     switch (cmd) {
       case "goto":
@@ -901,6 +1061,29 @@ public class BrowserActivity extends Activity {
       case "shot":
         fine(c, true, "");
         return;
+      // 17/12/2026: svuota carrello fatto qui (prima in pagina.js con un reload ritardato che arrivava DURANTE il comando dopo).
+      // Si cancellano i dati del sito e si ricarica; fine() aspetta poi la pagina nuova (carica = true) prima del comando dopo.
+      // 28/12/2026 (Daniel: "resta in memoria il carrello"): non bastava. [V] provato sul form FLIEVITATIX: dopo localStorage/sessionStorage vuoti
+      // il carrello c'era ancora e la pagina non lo chiede al server: sta nei cookie del sito o in IndexedDB. Vedi pulisciSito.
+      case "pulisci": {
+        final String u = web.getUrl();
+        if (u == null || !u.matches("(?i)^https?://.*")) { fine(c, false, "pulisci: nessun sito aperto"); return; }
+        web.evaluateJavascript("try{localStorage.clear()}catch(e){}try{sessionStorage.clear()}catch(e){};1", r -> {
+          if (corrente != c) return;
+          web.loadUrl("about:blank"); // la pagina si chiude prima della pulizia, cosi non puo riscrivere i suoi dati
+          h.postDelayed(() -> {
+            if (corrente != c) return;
+            final String cosa = pulisciSito(u);
+            h.postDelayed(() -> {
+              if (corrente != c) return;
+              carica = true;
+              web.loadUrl(u);
+              fine(c, true, cosa + ", pagina ricaricata");
+            }, 300);
+          }, 700);
+        });
+        return;
+      }
       // 16/12/2026 (richiesta Daniel: "accendere o spegnere lo schermo, cosi facciamo delle prove"), dal visualizzatore in PIENISSIMO-X.
       // TESTO acceso = schermo sempre acceso con luce al minimo (come ⚙); spento = il telefono lo spegne col suo tempo di standby
       // (spegnerlo subito si puo solo con l'app proprietaria del dispositivo). Vale anche dopo un riavvio (stessa scelta di ⚙).
@@ -910,6 +1093,16 @@ public class BrowserActivity extends Activity {
         String t = testo.trim().toLowerCase();
         if (t.equals("suona") || t.equals("on")) { allarme(true, "Allarme suonato da Daniel", true); fine(c, true, "allarme acceso"); }
         else if (t.equals("spento") || t.equals("off")) { allarme(false, "", true); fine(c, true, "allarme spento"); }
+        // 20/12/2026 (Daniel, foto WhatsApp): TESTO "foto|<scritta>" = velo ARANCIO lampeggiante con la scritta, finche qualcuno lo tocca.
+        else if (t.startsWith("foto|")) {
+          allarme(true, "", true);
+          velo.setText(testo.trim().substring(5) + "\n\nTocca per spegnere");
+          velo.setBackgroundColor(0xEEFF8F00);
+          android.view.animation.AlphaAnimation lamp = new android.view.animation.AlphaAnimation(1f, 0.35f);
+          lamp.setDuration(600); lamp.setRepeatMode(android.view.animation.Animation.REVERSE); lamp.setRepeatCount(android.view.animation.Animation.INFINITE);
+          velo.startAnimation(lamp);
+          fine(c, true, "avviso foto acceso");
+        }
         else if (t.equals("auto-si") || t.equals("auto-no")) { prefs.edit().putBoolean("allarmeAuto", t.equals("auto-si")).apply(); fine(c, true, "allarme automatico " + (t.equals("auto-si") ? "acceso" : "spento")); }
         else fine(c, false, "allarme: TESTO suona, spento, auto-si o auto-no");
         return;
@@ -981,9 +1174,10 @@ public class BrowserActivity extends Activity {
           if (conN) a.put("n", n);
           a.put("testo", testo);
           if ("scroll".equals(cmd)) a.put("dir", testo.trim().toLowerCase());
-          web.evaluateJavascript(pagina + ";JSON.stringify(ABX.esegui(" + a + "))", r -> {
+          web.evaluateJavascript(pagina + conImpronta(a.toString()), r -> {
             try {
               JSONObject e = new JSONObject(new JSONArray("[" + r + "]").getString(0));
+              mostraImpronta(e.optJSONArray("p"));
               fine(c, e.optBoolean("ok"), e.optString("msg"));
             } catch (Exception er) { fine(c, false, "pagina non pronta"); }
           });
@@ -1002,11 +1196,38 @@ public class BrowserActivity extends Activity {
     });
   }
 
+  // Dati che un sito tiene nel browser: archivi (localStorage, IndexedDB) e cookie, SOLO di quel sito (es. il form degli ordini).
+  // I cookie messi sul dominio sopra (.pienissimo.pro) valgono anche per il back office: restano (login), tranne quelli del carrello.
+  // Torna i NOMI dei cookie, mai i valori.
+  String pulisciSito(String u) {
+    android.net.Uri x = android.net.Uri.parse(u);
+    String host = x.getHost(), base = x.getScheme() + "://" + x.getAuthority();
+    android.webkit.WebStorage.getInstance().deleteOrigin(base);
+    CookieManager cm = CookieManager.getInstance();
+    java.util.List<String> prima = nomiCookie(cm.getCookie(u));
+    String via = "=; Max-Age=0; Path=/; Secure";
+    for (String n : prima) {
+      cm.setCookie(u, n + via);
+      cm.setCookie(u, n + via + "; Domain=" + host);
+      if (n.toLowerCase().matches(".*(cart|carrello|basket|ordin|order).*"))
+        for (String d = host; d.indexOf('.') != d.lastIndexOf('.'); ) { d = d.substring(d.indexOf('.') + 1); cm.setCookie(u, n + via + "; Domain=" + d); }
+    }
+    cm.flush();
+    return "dati del sito cancellati (cookie: " + (prima.isEmpty() ? "nessuno" : android.text.TextUtils.join(", ", prima))
+        + "; rimasti: " + android.text.TextUtils.join(", ", nomiCookie(cm.getCookie(u))) + ")";
+  }
+  static java.util.List<String> nomiCookie(String k) {
+    java.util.List<String> l = new java.util.ArrayList<>();
+    if (k != null) for (String p : k.split(";")) { String n = p.split("=", 2)[0].trim(); if (!n.isEmpty()) l.add(n); }
+    return l;
+  }
+
   // Esito subito al ponte (linea comandi, senza aspettare la risposta); poi attesa automatica e comando dopo.
   // In errore: i comandi rimasti del blocco si saltano (la pagina non e quella prevista) e si manda lo stato.
   void fine(JSONObject c, boolean ok, String msg) {
     if (!condividi || corrente != c) return;
     corrente = null;
+    ultimoPasso = SystemClock.uptimeMillis();
     esito(c, ok, msg);
     riepilogo.append(riepilogo.length() > 0 ? " · " : "").append(c.optString("id")).append(' ').append(c.optString("cmd")).append(ok ? " OK" : " ERRORE " + msg);
     if (!ok) {
@@ -1030,19 +1251,26 @@ public class BrowserActivity extends Activity {
   }
 
   // Attesa automatica: pagina caricata e senza modifiche da 0,5 s. Al massimo 6 s (15 s se sta caricando una pagina nuova): poi si va avanti lo stesso.
-  void pronta(long t0, Runnable dopo) {
+  void pronta(long t0, Runnable dopo0) {
+    // 17/12/2026: se la pagina non risponde mai (ricarica a meta), dopo 20 s si va avanti lo stesso; "dopo" parte una volta sola.
+    final boolean[] fatto = { false };
+    final Runnable dopo = () -> { if (fatto[0]) return; fatto[0] = true; dopo0.run(); };
+    h.postDelayed(dopo, 20000);
+    prontaGiro(t0, dopo);
+  }
+  void prontaGiro(long t0, Runnable dopo) {
     h.postDelayed(() -> {
       if (!condividi) { dopo.run(); return; }
       long passati = SystemClock.uptimeMillis() - t0;
       if (passati >= (carica ? 15000 : 6000)) { dopo.run(); return; }
-      if (carica) { pronta(t0, dopo); return; }
+      if (carica) { prontaGiro(t0, dopo); return; }
       web.evaluateJavascript(pagina + ";JSON.stringify(window.ABX?ABX.pronta():{ms:0,rs:'loading'})", r -> {
         boolean ok = false;
         try {
           JSONObject p = new JSONObject(new JSONArray("[" + r + "]").getString(0));
           ok = !"loading".equals(p.optString("rs")) && p.optLong("ms") >= 500;
         } catch (Exception e) { /* si riprova */ }
-        if (ok) dopo.run(); else pronta(t0, dopo);
+        if (ok) dopo.run(); else prontaGiro(t0, dopo);
       });
     }, 200);
   }
@@ -1060,13 +1288,21 @@ public class BrowserActivity extends Activity {
     if (condividi) mandaStato(true, r);
   }
 
-  void esito(JSONObject c, boolean ok, String msg) {
+  void esito(JSONObject c, boolean ok, String msg) { esito(c, ok, msg, 0); }
+  // Revisione 17/12: esito perso in rete = riga IN CORSO e poi "perso" dopo 10 min. Si riprova 2 volte (5 s, 15 s): scrivere
+  // lo stesso esito due volte sulla stessa riga non cambia niente. "id" fa controllare al ponte che la riga sia ancora quella.
+  void esito(JSONObject c, boolean ok, String msg, int prova) {
     try {
       JSONObject e = new JSONObject();
       e.put("riga", c.optInt("riga"));
+      e.put("id", c.optString("id"));
       e.put("ok", ok);
       e.put("msg", msg == null ? "" : msg);
-      manda(e, "esito", null, rete);
+      Risposta dopo = prova >= 2 ? null : r -> {
+        if (r == null || (!r.optBoolean("ok") && !"PIN non valido".equals(r.optString("msg"))))
+          h.postDelayed(() -> esito(c, ok, msg, prova + 1), prova == 0 ? 5000 : 15000);
+      };
+      manda(e, "esito", dopo, rete);
     } catch (Exception er) { }
   }
 
@@ -1085,6 +1321,10 @@ public class BrowserActivity extends Activity {
       try {
         corpo.put("k", k);
         corpo.put("cmd", cmd);
+        // 17/12/2026: chi chiama. ROBOT-X da i lavori solo al telefono robot registrato (IMPOSTAZIONI ROBOT_DEV) con CONDIVIDI acceso.
+        corpo.put("robot", robot());
+        corpo.put("condividi", condividi);
+        corpo.put("dev", idTelefono(this));
         byte[] dati = corpo.toString().getBytes(StandardCharsets.UTF_8);
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         biscotti(c, url);
