@@ -92,6 +92,10 @@ public class BrowserActivity extends Activity {
   WebView web;
   EditText indirizzo;
   Button bCondividi, bStop, bDesktop;
+  // 28/12/2026 (Daniel): barre nascoste, resta un cerchietto ⚙ che le apre e le chiude; il colore dice lo stato.
+  LinearLayout barraSu, barraGiu;
+  TextView pallino;
+  int colorePallino = 0xFF546E7A;
   TextView sopra;
   String pagina = "";
   volatile boolean condividi = false; // letto anche da RobotStato (ROBOT CONTROLLORE)
@@ -150,6 +154,7 @@ public class BrowserActivity extends Activity {
     su.addView(indirizzo, new LinearLayout.LayoutParams(0, dp(44), 1));
     su.addView(tasto("✕", v -> finish()), new LinearLayout.LayoutParams(dp(44), dp(44)));
     tutto.addView(su);
+    barraSu = su;
 
     FrameLayout mezzo = new FrameLayout(this);
     web = new WebView(this);
@@ -204,6 +209,17 @@ public class BrowserActivity extends Activity {
     sopra.setPadding(dp(12), dp(8), dp(12), dp(8));
     sopra.setVisibility(View.GONE);
     mezzo.addView(sopra, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+    pallino = new TextView(this);
+    pallino.setText("⚙");
+    pallino.setTextColor(Color.WHITE);
+    pallino.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 18); // dp fissi: non cresce col carattere grande del telefono
+    pallino.setGravity(Gravity.CENTER);
+    pallino.setAlpha(0.75f);
+    pallino.setOnClickListener(v -> barre(barraSu.getVisibility() != View.VISIBLE));
+    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP | Gravity.END);
+    lp.setMargins(0, dp(6), dp(6), 0);
+    mezzo.addView(pallino, lp);
+    coloraPallino(colorePallino);
     tutto.addView(mezzo, new LinearLayout.LayoutParams(-1, 0, 1));
 
     LinearLayout giu = riga();
@@ -228,6 +244,8 @@ public class BrowserActivity extends Activity {
     bStop.setBackgroundColor(ROSSO);
     giu.addView(bStop, new LinearLayout.LayoutParams(dp(96), dp(48)));
     tutto.addView(giu);
+    barraGiu = giu;
+    barre(false);
 
     setContentView(tutto);
     tutto.setOnApplyWindowInsetsListener(this::bordi); // barre del telefono (sopra e sotto) fuori dalla pagina, come in MainActivity
@@ -747,6 +765,7 @@ public class BrowserActivity extends Activity {
     bCondividi.setText(robot() ? (on ? "ROBOT AL LAVORO (tocca per fermare)" : "ROBOT FERMO (tocca per avviare)")
       : (on ? "CONDIVISO CON CLAUDE (tocca per spegnere)" : "CONDIVIDI CON CLAUDE"));
     bCondividi.setBackgroundColor(on ? 0xFF2E7D32 : GRIGIO);
+    coloraPallino(on ? 0xFF2E7D32 : 0xFF546E7A);
     if (on) {
       statoDaMandare = true; ultimaImpronta = ""; ultimoComando = SystemClock.uptimeMillis();
       // Notifica della modalita chiuso: da Android 13 serve il permesso (se Daniel dice no, il servizio va lo stesso senza notifica visibile).
@@ -1383,6 +1402,27 @@ public class BrowserActivity extends Activity {
     String ora = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ITALY).format(new java.util.Date());
     bCondividi.setText((robot() ? "ROBOT · " : "CONDIVISO · ") + (t.length() > 70 ? t.substring(0, 70) + "…" : t) + " " + ora);
     bCondividi.setBackgroundColor(ok ? 0xFF2E7D32 : 0xFFEF6C00);
+    coloraPallino(ok ? 0xFF2E7D32 : 0xFFEF6C00);
+  }
+
+  // Barre sopra e sotto: aperte o chiuse dal cerchietto ⚙ (partono chiuse).
+  void barre(boolean aperte) {
+    if (barraSu == null || barraGiu == null) return;
+    barraSu.setVisibility(aperte ? View.VISIBLE : View.GONE);
+    barraGiu.setVisibility(aperte ? View.VISIBLE : View.GONE);
+    if (!aperte && indirizzo != null) {
+      indirizzo.clearFocus();
+      ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(indirizzo.getWindowToken(), 0);
+    }
+  }
+  void coloraPallino(int c) {
+    colorePallino = c;
+    if (pallino == null) return;
+    android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+    g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+    g.setColor(c);
+    g.setStroke(dp(1), Color.WHITE);
+    pallino.setBackground(g);
   }
 
   // Errori del motore sullo schermo (al massimo uno ogni 20 s, per non coprire la pagina).
