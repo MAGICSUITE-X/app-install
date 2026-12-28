@@ -340,6 +340,8 @@ public class Guardiano extends AccessibilityService {
   volatile JSONArray spiaArancio = new JSONArray();      // [{k: chiave, t: nome dell'ordine}]
   volatile JSONArray spiaBianco = new JSONArray();       // [{k: chiave, t: scritta}]: vaschette chantilly chieste dai clienti
   volatile JSONArray spiaFisso = new JSONArray();        // [{k: chiave, t: scritta}]: problemi della suite (cassa), rosso fisso senza suono
+  volatile String spiaCialde = "";                       // cialde da stampare per domani o per oggi, "" = nessuna
+  long ultimaCialda = -60 * BuildConfig.MINUTO_MS;       // elapsedRealtime dell'ultima schermata arancione finita o toccata
   volatile long fissoLetto = 0;                          // elapsedRealtime dell'ultima risposta del ponte che li portava
   final java.util.Map<String, Long> nascosti = new java.util.HashMap<>();   // scritte rosse toccate: chiave -> fino a quando (elapsedRealtime)
   volatile int volumeBeep = 60;                          // 0-100, dal foglio del robot (BEEP_VOLUME)
@@ -369,6 +371,7 @@ public class Guardiano extends AccessibilityService {
     JSONArray fi = x.optJSONArray("fisso");
     spiaFisso = fi == null ? new JSONArray() : fi;
     fissoLetto = SystemClock.elapsedRealtime();
+    spiaCialde = x.optString("cialde");
     volumeBeep = Math.max(0, Math.min(100, x.optInt("volume", 60)));
     beepMin = Math.max(1, x.optInt("beepMin", 10));
     long eta = x.optLong("eta", -1);
@@ -403,6 +406,7 @@ public class Guardiano extends AccessibilityService {
   // al grigio, con "1 di 3"; un tocco toglie solo quello che si vede. Nel primo secondo e mezzo il tocco non conta: era per quello di prima.
   // Un beep quando ne arriva uno nuovo, poi un promemoria ogni beepMin minuti (ogni 30 secondi era insopportabile, Rosy 23/12).
   // Mentre il browser lavora (o arrivano comandi da fuori) la scritta si toglie e torna dopo.
+  // Arancione (28/12/2026, Daniel) = cialde da stampare: un giro solo di 10 secondi ogni ora, senza suono, finche ORDINI-X le manda; il tocco la chiude prima.
   static final long GIRO_MS = 10000, TOCCO_MS = 1500;
   java.util.List<JSONObject> bianchi() {
     java.util.List<JSONObject> r = new java.util.ArrayList<>();
@@ -410,6 +414,8 @@ public class Guardiano extends AccessibilityService {
     for (int i = 0; i < l.length(); i++) { JSONObject o = l.optJSONObject(i); if (o != null && !zitte.contains("|" + o.optString("k") + "|")) r.add(o); }
     return r;
   }
+  static final String CIALDE = "cialde";
+  boolean toccaCialde() { return ordiniFreschi() && !spiaCialde.isEmpty() && SystemClock.elapsedRealtime() - ultimaCialda >= 60 * BuildConfig.MINUTO_MS; }
   static int posto(java.util.List<JSONObject> l, String k) {
     for (int i = 0; i < l.size(); i++) if (l.get(i).optString("k").equals(k)) return i;
     return -1;
@@ -424,7 +430,7 @@ public class Guardiano extends AccessibilityService {
     return r;
   }
   boolean ordiniFreschi() { return spiaOrdini > 0 && SystemClock.elapsedRealtime() - spiaOrdini < Spie.VECCHIA_MS; }
-  // Il giro delle scritte: prima i bianchi, poi i rossi.
+  // Il giro delle scritte: prima i bianchi, poi i rossi, per ultime le cialde quando e la loro ora.
   java.util.List<JSONObject> avvisi() {
     java.util.List<JSONObject> r = bianchi();
     long ora = SystemClock.elapsedRealtime();
@@ -432,10 +438,13 @@ public class Guardiano extends AccessibilityService {
     for (JSONObject o : problemi()) if (!nascosti.containsKey(o.optString("k"))) r.add(o);
     if (!r.isEmpty() && ordiniFreschi() && !spiaRosso.isEmpty() && !nascosti.containsKey("ordini"))
       try { r.add(new JSONObject().put("k", "ordini").put("t", spiaRosso)); } catch (org.json.JSONException e) { }
+    if (toccaCialde())
+      try { r.add(new JSONObject().put("k", CIALDE).put("t", spiaCialde)); } catch (org.json.JSONException e) { }
     return r;
   }
   // true = c'e una scritta aperta: niente lampi
   boolean giroAvvisi() {
+    if (velo != null && avvisoSu.equals(CIALDE) && SystemClock.elapsedRealtime() - avvisoDal >= GIRO_MS - 2500) ultimaCialda = SystemClock.elapsedRealtime();   // vista per 10 secondi: alla prossima ora
     java.util.List<JSONObject> l = avvisi();
     int bianchi = robot ? bianchi().size() : 0;
     if (bianchi == 0) biancoVisti.clear();
@@ -452,8 +461,9 @@ public class Guardiano extends AccessibilityService {
     if (p < 0) p = avvisoPos % n;                        // appena toccato: tocca a quello che ne ha preso il posto
     else if (davanti && ora - avvisoDal >= GIRO_MS - 2500) p = (p + 1) % n;
     JSONObject o = l.get(p);
-    boolean rosso = p >= bianchi;
-    String k = o.optString("k"), t = (n > 1 ? (p + 1) + " di " + n + "\n\n" : "") + o.optString("t") + (rosso ? "\n\nTocca = nascondi per " + NASCOSTO_MIN + " minuti" : "\n\nTocca = fatto");
+    String k = o.optString("k");
+    boolean cialde = k.equals(CIALDE), rosso = p >= bianchi && !cialde;
+    String t = (n > 1 ? (p + 1) + " di " + n + "\n\n" : "") + o.optString("t") + (cialde ? "" : rosso ? "\n\nTocca = nascondi per " + NASCOSTO_MIN + " minuti" : "\n\nTocca = fatto");
     boolean spento = !schermoAcceso();
     if (!davanti) {
       mostraVelo(Spie.Colore.AVVISO, t);
@@ -464,7 +474,7 @@ public class Guardiano extends AccessibilityService {
       if (!t.contentEquals(velo.getText())) velo.setText(t);
       if (spento) tieniAcceso();
     }
-    velo.setBackgroundColor(rosso ? Spie.Colore.ROSSO.tinta : Spie.grigio(p, bianchi));
+    velo.setBackgroundColor(cialde ? Spie.Colore.ARANCIO.tinta : rosso ? Spie.Colore.ROSSO.tinta : Spie.grigio(p, bianchi));
     velo.setTextColor(rosso ? android.graphics.Color.WHITE : android.graphics.Color.BLACK);
     if (!davanti || !k.equals(avvisoSu)) { avvisoDal = ora; Log.i(TAG, "avviso mostrato " + k + " " + (p + 1) + "/" + n); }
     if (!k.equals(avvisoUlt)) avvisoCambio = ora;
@@ -480,6 +490,8 @@ public class Guardiano extends AccessibilityService {
     if (p >= 0) {
       nota = "fatto " + l.get(p).optString("t").replaceAll("\\s+", " ") + " " + new java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(new java.util.Date());
       zitta(k);
+    } else if (k.equals(CIALDE)) {
+      ultimaCialda = SystemClock.elapsedRealtime();
     } else {                                             // rosso: chi lo tocca vuole usare il telefono, lo schermo resta acceso
       nascosti.put(k, SystemClock.elapsedRealtime() + NASCOSTO_MIN * BuildConfig.MINUTO_MS);
       eraSpento = false;

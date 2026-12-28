@@ -341,6 +341,29 @@ try:
     v = lampi("VERDE")
     aspetta("    e torna il verde", lambda: lampi("VERDE") > v, 120)
     aspetta("    lampo finito", lambda: not sveglio(), 30)
+
+    # 3l. cialde da stampare: arancione per 10 secondi, da solo e senza suono, poi a riposo fino all'ora dopo (qui 6 minuti)
+    angolo = lambda: (lambda d: tuple(d[16 + 4 * 2000:19 + 4 * 2000]))(subprocess.run(["adb", "exec-out", "screencap"], capture_output=True).stdout)
+    n, testo = conta(": beep"), "CIALDA DA STAMPARE PER OGGI\nLUCA BIANCHI, 11:00\n\n2 CIALDE DA STAMPARE PER DOMANI\nMARIO ROSSI, 09:30\nANNA VERDI, 15:00"
+    spie(cialde=testo, volume=60, beepMin=1)
+    aspetta("3l. cialde da stampare: arancione", lambda: vede() and sveglio(), 60)
+    t = time.time()
+    time.sleep(1.5)
+    assert angolo() == (0xFF, 0x8F, 0), "KO   3l. non e arancione"
+    foto("cialde.png")
+    aspetta("    via da sola e schermo a riposo", lambda: not vede() and not sveglio(), 30)
+    d = time.time() - t
+    print("     rimasta circa %d s" % d, flush=True)
+    assert 7 <= d <= 16, "KO   3l. durata"
+    n1 = conta("avviso mostrato cialde")
+    time.sleep(120)
+    assert conta("avviso mostrato cialde") == n1 == 1, "KO   3l. tornata prima di un'ora"
+    aspetta("    dopo un'ora torna", lambda: conta("avviso mostrato cialde") == 2 and vede(), 300)
+    time.sleep(2)
+    sh("input tap 160 320")
+    aspetta("    toccata: via subito e schermo a riposo", lambda: conta("avviso toccato cialde") == 1 and not vede() and not sveglio(), 15)
+    assert conta(": beep") == n, "KO   3l. non deve suonare"
+    spie()
     sh("setprop log.tag.ROBOTB_BUIO INFO")
     comando(32, "schermo", "acceso")
     aspetta("    schermo riacceso, browser davanti", lambda: sveglio() and davanti(), 60)
