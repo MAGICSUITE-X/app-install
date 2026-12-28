@@ -1,10 +1,10 @@
-// MAGICBROWSER-X - pagina.js (0.8.11, 20/12/2026: wafoto invia controlla il cellulare) (0.8.10, 20/12/2026: wafoto invia = foto a ORDINI-X foto_torta) (0.8.9, 20/12/2026: wafoto usa allegato.id = mediaId, visto dalla prova sul robot) (0.8.8, 20/12/2026, richiesta Daniel: foto WhatsApp dei clienti negli ordini): comando wafoto.
+// MAGICBROWSER-X - pagina.js (0.8.12, 28/12/2026, Daniel: wafoto scarica TUTTE le foto recenti del cliente e le manda a ORDINI-X con i messaggi) (0.8.11, 20/12/2026: wafoto invia controlla il cellulare) (0.8.10, 20/12/2026: wafoto invia = foto a ORDINI-X foto_torta) (0.8.9, 20/12/2026: wafoto usa allegato.id = mediaId, visto dalla prova sul robot) (0.8.8, 20/12/2026, richiesta Daniel: foto WhatsApp dei clienti negli ordini): comando wafoto.
 //   wafoto TESTO=cellulare (+39...) = legge la chat WhatsApp di quel cellulare dall'API del back office Pienissimo (stessa richiesta
 //   della pagina, stesso login: Authorization e parametri presi dalle richieste a pnsapi.io fatte dalla pagina) e cerca i messaggi foto;
-//   N "scarica" = scarica anche la prima foto (tenuta in memoria, ne esce solo la dimensione). Lavora in background:
+//   N "scarica" = scarica le foto del cliente, le ultime 8 (tenute in memoria); "invia|..." le manda a ORDINI-X con i messaggi. Lavora in background:
 //   subito risponde "partito", poi wafoto TESTO "esito" = risultato. Il token non esce mai.
 // MAGICBROWSER-X - pagina.js (0.8.7, 13/12/2026: clic per testo preferisce l'elemento non coperto, es. il Conferma del 2° dialogo) (0.8.6, 13/12/2026: comando tocca x,y e type nel campo attivo, per VISUAL ROBOT) (0.8.5, 12/12/2026: comando pulisci) (0.8.4, 12/12/2026: click N con TESTO "semplice" o "tocco") (0.8.3, 11/12/2026: clic per testo, vedi perTesto) (0.8.2, 10/12/2026): nelle intestazioni un token senza date esce "(nascosto, senza data, N caratteri)";
-//   la risposta di rete comincia con "[pagina 0.8.11]" per sapere che versione gira sul telefono.
+//   la risposta di rete comincia con "[pagina 0.8.12]" per sapere che versione gira sul telefono.
 // 0.8.1 ( 10/12/2026, richiesta utente: sapere quanto dura la sessione del back office):
 //   un token JWT nascosto esce come "(nascosto, creato GG/MM/AAAA hh:mm, scade GG/MM/AAAA hh:mm)": solo le date, mai il token.
 // 0.8, 10/12/2026, richiesta utente: vedere le richieste che la pagina manda al server, per rifarle da un trigger Google):
@@ -58,45 +58,44 @@
     fetch(u, { headers: H }).then(function (r) { WAF.codice = r.status; return r.text(); }).then(function (t) {
       var a; try { a = JSON.parse(t); } catch (er) { WAF.stato = 'risposta non JSON: ' + oscuraTesto(t, 300); return; }
       if (!Array.isArray(a)) a = (a && (a.data || a.messaggi || a.result)) || [];
-      var chiavi = {}, foto = [];
+      var foto = [], sue = [], ultimo = '';
       a.forEach(function (m) {
-        Object.keys(m || {}).forEach(function (k) { chiavi[k] = 1; });
-        var s = JSON.stringify(m || {});
-        if (/image|immagin|media/i.test(s.replace(/"testo":"(\\.|[^"\\])*"/g, ''))) {
-          var o = {}; Object.keys(m).forEach(function (k) { if (k !== 'testo') o[k] = typeof m[k] === 'string' ? m[k].slice(0, 120) : m[k]; });
-          foto.push(oscura(o));
-        }
+        m = m || {};
+        var g = m.allegato, del = m.interfaccia_comunicazione === 'in';
+        if (del && String(m.data_create || '') > ultimo) ultimo = String(m.data_create);
+        if (!g || g.type !== 'image') return;
+        foto.push({ id: String(m.id_record), quando: String(m.data_create || ''), da: del ? 'cliente' : 'locale' });
+        if (del && /^\d{6,}$/.test(String(g.id))) sue.push({ id: String(m.id_record), media: String(g.id), mime: /png/i.test(g.mime_type || '') ? 'image/png' : 'image/jpeg' });
       });
-      WAF.messaggi = a.length; WAF.campi = Object.keys(chiavi); WAF.foto = foto.slice(-5); WAF.stato = 'letto';
-      if (!scarica || !foto.length) return;
-      var f = foto[foto.length - 1], mid = null;
-      if (f.allegato && /^\d{6,}$/.test(String(f.allegato.id))) { mid = String(f.allegato.id); WAF.mime = f.allegato.mime_type; } // 0.8.9: campo vero (prova robot 20/12)
-      Object.keys(f).forEach(function (k) { if (!mid && /media/i.test(k) && /^\d{6,}$/.test(String(f[k]))) mid = String(f[k]); });
-      if (!mid) { WAF.stato = 'letto, mediaId non riconosciuto'; return; }
+      // 0.8.12: ultimo = ora dell'ultimo messaggio del cliente (ORDINI-X aspetta che abbia finito); i testi vanno solo a ORDINI-X, mai nell'esito
+      WAF.messaggi = a.length; WAF.ultimo = ultimo; WAF.foto = foto.slice(-12); WAF.stato = 'letto';
+      WAF.testi = a.slice(-30).map(function (m) { return { quando: String(m.data_create || ''), da: m.interfaccia_comunicazione === 'in' ? 'cliente' : 'locale', testo: String(m.testo || '').slice(0, 300), foto: m.allegato && m.allegato.type === 'image' ? String(m.id_record) : '' }; });
+      if (!scarica || !sue.length) return;
       var q = new URLSearchParams(PNS.q.toString()); q.set('codCliente', q.get('localiSelezionati') || '');
-      WAF.stato = 'scarico ' + mid;
-      return fetch(base + 'downloadMedia?mediaId=' + encodeURIComponent(mid) + '&' + q.toString(), { headers: H }).then(function (r) { WAF.codiceFoto = r.status; return r.blob(); }).then(function (b) {
-        WAF.fotoTipo = b.type; WAF.fotoByte = b.size; WAF.stato = 'foto scaricata (in memoria)';
-        var rd = new FileReader(); rd.onload = function () { WAF.dati = rd.result; }; rd.readAsDataURL(b);
-      });
+      WAF.stato = 'scarico'; WAF.dati = {}; WAF.scaricate = 0;
+      var mio = WAF;
+      return Promise.all(sue.slice(-8).map(function (f) {
+        return fetch(base + 'downloadMedia?mediaId=' + encodeURIComponent(f.media) + '&' + q.toString(), { headers: H }).then(function (r) { if (!r.ok) throw new Error('foto ' + r.status); return r.blob(); }).then(function (b) {
+          return new Promise(function (si, no) { var rd = new FileReader(); rd.onerror = no; rd.onload = function () { mio.dati[f.id] = 'data:' + f.mime + ';base64,' + String(rd.result).replace(/^data:[^,]*,/, ''); mio.scaricate++; si(); }; rd.readAsDataURL(b); });
+        }).catch(function (e) { mio.perse = (mio.perse || 0) + 1; });
+      })).then(function () { mio.stato = mio.scaricate ? 'foto scaricate (in memoria)' : 'errore: foto non scaricate'; });
     }).catch(function (e) { WAF.stato = 'errore: ' + String(e && e.message || e); });
     return 'partito (' + tel + ', login da ' + fonte + ')';
   }
-  // 0.8.10: wafoto TESTO "invia|<link /exec ORDINI-X>|<id articolo torta>|<chiave suite>" = manda la foto scaricata a ORDINI-X
-  //   (comando foto_torta: foto sulla torta + cialda a PRINT-X). POST no-cors: la risposta non si legge, si controlla in ORDINI-X.
+  // wafoto TESTO "invia|<link /exec ORDINI-X>|<id articolo torta>|<chiave suite>|<cellulare dell'ordine>" = manda foto e messaggi a ORDINI-X (comando
+  //   foto_chat, che sceglie la foto). Il cellulare deve essere quello delle foto in memoria. POST no-cors: la risposta non si legge.
   function wafotoInvia(t) {
-    var p = String(t).split('|'); if (p.length < 4) throw new Error('wafoto invia: TESTO "invia|link|articolo|chiave"');
-    if (!WAF.dati) throw new Error('wafoto invia: nessuna foto scaricata (prima wafoto con N scarica)');
-    // 0.8.11: quinto pezzo = cellulare dell'ordine: la foto deve essere di quel cellulare (mai la foto di un altro cliente)
-    if (p[4] && String(p[4]).replace(/\D/g, '').slice(-9) !== String(WAF.tel || '').replace(/\D/g, '').slice(-9)) throw new Error('wafoto invia: la foto in memoria e di un altro cellulare');
-    var mime = /png/i.test(WAF.mime || WAF.fotoTipo || '') ? 'image/png' : 'image/jpeg';
-    var foto = 'data:' + mime + ';base64,' + String(WAF.dati).replace(/^data:[^,]*,/, '');
-    fetch(p[1].trim(), { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ k: p[3].trim(), cmd: 'foto_torta', articolo: p[2].trim(), foto: foto }) })
+    var p = String(t).split('|'), cel = function (x) { return String(x || '').replace(/\D/g, '').slice(-9); };
+    if (p.length < 5) throw new Error('wafoto invia: TESTO "invia|link|articolo|chiave|cellulare"');
+    if (!WAF.scaricate || /^scarico/.test(WAF.stato)) throw new Error('wafoto invia: nessuna foto scaricata (prima wafoto con N scarica)');
+    if (cel(p[4]) !== cel(WAF.tel)) throw new Error('wafoto invia: le foto in memoria sono di un altro cellulare');
+    var corpo = JSON.stringify({ k: p[3].trim(), cmd: 'foto_chat', articolo: p[2].trim(), testi: WAF.testi, perse: WAF.perse || 0,
+      foto: WAF.foto.filter(function (f) { return WAF.dati[f.id]; }).map(function (f) { return { id: f.id, quando: f.quando, dati: WAF.dati[f.id] }; }) });
+    fetch(p[1].trim(), { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: corpo })
       .then(function () { WAF.inviata = 'mandata ' + ora(); }, function (e) { WAF.inviata = 'errore ' + String(e && e.message || e); });
-    return 'invio partito (' + Math.round(foto.length / 1024) + ' kB)';
+    return 'invio partito (' + WAF.scaricate + ' foto, ' + Math.round(corpo.length / 1024) + ' kB)';
   }
-  function wafotoEsito() { var o = {}; Object.keys(WAF).forEach(function (k) { if (k !== 'dati') o[k] = WAF[k]; }); return '[pagina 0.8.11] ' + JSON.stringify(o).slice(0, 20000); }
+  function wafotoEsito() { var o = {}; Object.keys(WAF).forEach(function (k) { if (k !== 'dati' && k !== 'testi') o[k] = WAF[k]; }); return '[pagina 0.8.12] ' + JSON.stringify(o).slice(0, 20000); }
   var RETE = [], SEGRETO = /pass|pwd|token|secret|segret|auth|cookie|session|sessione|bearer|jwt|apikey|api_key|chiave|otp|codice_verifica/i;
   function dataTok(sec) { var d = new Date(sec * 1000), z = function (n) { return ('0' + n).slice(-2); }; return z(d.getDate()) + '/' + z(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   // Valore segreto -> "(nascosto)"; se e un JWT con date, aggiunge solo creazione/scadenza (0.8.1).
@@ -195,13 +194,13 @@
   // ESITO del comando rete: righe leggibili, al massimo ~20000 caratteri (le piu recenti restano).
   function rete(testo) {
     if (/^svuota/i.test(String(testo || '').trim())) { var n0 = RETE.length; RETE.length = 0; return 'svuotato (' + n0 + ' richieste)'; }
-    if (!RETE.length) return '[pagina 0.8.11] nessuna richiesta registrata (solo fetch/XHR partite dopo l\'apertura della pagina)';
+    if (!RETE.length) return '[pagina 0.8.12] nessuna richiesta registrata (solo fetch/XHR partite dopo l\'apertura della pagina)';
     var righe = RETE.map(function (x, i) {
       return '#' + (i + 1) + ' ' + x.ora + ' ' + x.tipo + ' ' + x.metodo + ' ' + x.url + ' -> ' + (x.codice == null ? '(in corso)' : x.codice) +
         '\n  intestazioni: ' + JSON.stringify(x.intest) + '\n  invio: ' + (x.invio || '(vuoto)') + '\n  risposta: ' + (x.risposta == null ? '(non arrivata)' : x.risposta || '(vuota)');
     });
-    var out = '[pagina 0.8.11]\n' + righe.join('\n');
-    while (out.length > 20000 && righe.length > 1) { righe.shift(); out = '[pagina 0.8.11] (piu vecchie tolte)\n' + righe.join('\n'); }
+    var out = '[pagina 0.8.12]\n' + righe.join('\n');
+    while (out.length > 20000 && righe.length > 1) { righe.shift(); out = '[pagina 0.8.12] (piu vecchie tolte)\n' + righe.join('\n'); }
     return out.slice(0, 20000);
   }
   // Attesa automatica: ora dell'ultima modifica della pagina (nodi e testi; gli attributi no, cambiano di continuo con le animazioni).
