@@ -92,7 +92,7 @@ public class BrowserActivity extends Activity {
   WebView web;
   EditText indirizzo;
   Button bCondividi, bStop, bDesktop;
-  // 28/12/2026 (Daniel): barre nascoste, resta un cerchietto ⚙ che le apre e le chiude; il colore dice lo stato.
+  // 28/12/2026 (Daniel): barre nascoste, resta un cerchietto ⚙ (in basso a destra) che le apre e le chiude; il colore dice lo stato.
   LinearLayout barraSu, barraGiu;
   TextView pallino;
   int colorePallino = 0xFF546E7A;
@@ -216,8 +216,9 @@ public class BrowserActivity extends Activity {
     pallino.setGravity(Gravity.CENTER);
     pallino.setAlpha(0.75f);
     pallino.setOnClickListener(v -> barre(barraSu.getVisibility() != View.VISIBLE));
-    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP | Gravity.END);
-    lp.setMargins(0, dp(6), dp(6), 0);
+    // In basso a destra (Daniel 29/12), sopra il pallino blu della chat di Pienissimo, che sta nell'angolo.
+    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM | Gravity.END);
+    lp.setMargins(0, 0, dp(20), dp(76));
     mezzo.addView(pallino, lp);
     coloraPallino(colorePallino);
     tutto.addView(mezzo, new LinearLayout.LayoutParams(-1, 0, 1));
