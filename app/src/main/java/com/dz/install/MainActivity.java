@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.pm.PackageInstaller;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.content.ClipData;
 import android.content.Intent;
@@ -25,6 +26,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -194,6 +196,8 @@ public class MainActivity extends Activity {
   // Scelta file per <input type=file> delle app (foto, documenti).
   ValueCallback<Uri[]> sceltaFile;
   static final int SCELTA_FILE = 4711;
+  static final int SCATTO = 4712;
+  Uri scatto;
 
   // Copertura con la schermata di attesa: resta finche il banner non e nascosto.
   final Handler h = new Handler(Looper.getMainLooper());
@@ -826,6 +830,7 @@ public class MainActivity extends Activity {
       public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams fp) {
         if (sceltaFile != null) sceltaFile.onReceiveValue(null);
         sceltaFile = cb;
+        if (fp.isCaptureEnabled() && fotocamera(fp)) return true;
         try {
           Intent i = fp.createIntent();
           i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -841,9 +846,35 @@ public class MainActivity extends Activity {
     };
   }
 
+  /** Campo file con "capture" per le immagini: apre la fotocamera. Falso = non si puo, si passa alla scelta dei file. */
+  boolean fotocamera(WebChromeClient.FileChooserParams fp) {
+    String tipi = TextUtils.join(",", fp.getAcceptTypes()).toLowerCase(Locale.ROOT);
+    if (tipi.contains("video") || tipi.contains("audio")) return false;
+    try {
+      scatto = Scatto.nuovo(this);
+      Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+      i.putExtra(MediaStore.EXTRA_OUTPUT, scatto);
+      i.setClipData(ClipData.newRawUri("", scatto));
+      i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+      startActivityForResult(i, SCATTO);
+      return true;
+    } catch (Exception e) {
+      scatto = null;
+      return false;
+    }
+  }
+
   @Override
   protected void onActivityResult(int req, int res, Intent data) {
     super.onActivityResult(req, res, data);
+    if (req == SCATTO) {
+      if (sceltaFile == null) return;
+      boolean ok = res == RESULT_OK && scatto != null && Scatto.piena(this, scatto);
+      sceltaFile.onReceiveValue(ok ? new Uri[] {scatto} : null);
+      sceltaFile = null;
+      scatto = null;
+      return;
+    }
     if (req != SCELTA_FILE || sceltaFile == null) return;
     Uri[] r = null;
     if (res == RESULT_OK && data != null) {

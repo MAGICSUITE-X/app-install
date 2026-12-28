@@ -112,6 +112,13 @@
       android:name=".Aggiornamento"
       android:exported="false" />
 
+    <!-- 28/12/2026: foto scattata da un campo file con "capture" (Scatto.java) -->
+    <provider
+      android:name=".Scatto"
+      android:authorities="${applicationId}.scatto"
+      android:exported="false"
+      android:grantUriPermissions="true" />
+
     <!-- 22/12/2026: segnale di vita per il ROBOT CONTROLLORE e chiusura d'emergenza (processo a parte: va anche col browser bloccato) -->
     <provider
       android:name=".RobotStato"
