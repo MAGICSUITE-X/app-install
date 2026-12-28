@@ -1063,14 +1063,27 @@ public class BrowserActivity extends Activity {
         return;
       // 17/12/2026: svuota carrello fatto qui (prima in pagina.js con un reload ritardato che arrivava DURANTE il comando dopo).
       // Si cancellano i dati del sito e si ricarica; fine() aspetta poi la pagina nuova (carica = true) prima del comando dopo.
-      case "pulisci":
+      // 28/12/2026 (Daniel: "resta in memoria il carrello"): non bastava. [V] provato sul form FLIEVITATIX: dopo localStorage/sessionStorage vuoti
+      // il carrello c'era ancora e la pagina non lo chiede al server: sta nei cookie del sito o in IndexedDB. Vedi pulisciSito.
+      case "pulisci": {
+        final String u = web.getUrl();
+        if (u == null || !u.matches("(?i)^https?://.*")) { fine(c, false, "pulisci: nessun sito aperto"); return; }
         web.evaluateJavascript("try{localStorage.clear()}catch(e){}try{sessionStorage.clear()}catch(e){};1", r -> {
           if (corrente != c) return;
-          carica = true;
-          web.reload();
-          fine(c, true, "dati del sito cancellati, pagina ricaricata");
+          web.loadUrl("about:blank"); // la pagina si chiude prima della pulizia, cosi non puo riscrivere i suoi dati
+          h.postDelayed(() -> {
+            if (corrente != c) return;
+            final String cosa = pulisciSito(u);
+            h.postDelayed(() -> {
+              if (corrente != c) return;
+              carica = true;
+              web.loadUrl(u);
+              fine(c, true, cosa + ", pagina ricaricata");
+            }, 300);
+          }, 700);
         });
         return;
+      }
       // 16/12/2026 (richiesta Daniel: "accendere o spegnere lo schermo, cosi facciamo delle prove"), dal visualizzatore in PIENISSIMO-X.
       // TESTO acceso = schermo sempre acceso con luce al minimo (come ⚙); spento = il telefono lo spegne col suo tempo di standby
       // (spegnerlo subito si puo solo con l'app proprietaria del dispositivo). Vale anche dopo un riavvio (stessa scelta di ⚙).
@@ -1181,6 +1194,32 @@ public class BrowserActivity extends Activity {
       else if (SystemClock.uptimeMillis() - t0 >= max) fine(c, false, "testo \"" + t + "\" non comparso in " + (max / 1000) + " s");
       else h.postDelayed(() -> attendiTesto(c, t, max, t0), 300);
     });
+  }
+
+  // Dati che un sito tiene nel browser: archivi (localStorage, IndexedDB) e cookie, SOLO di quel sito (es. il form degli ordini).
+  // I cookie messi sul dominio sopra (.pienissimo.pro) valgono anche per il back office: restano (login), tranne quelli del carrello.
+  // Torna i NOMI dei cookie, mai i valori.
+  String pulisciSito(String u) {
+    android.net.Uri x = android.net.Uri.parse(u);
+    String host = x.getHost(), base = x.getScheme() + "://" + x.getAuthority();
+    android.webkit.WebStorage.getInstance().deleteOrigin(base);
+    CookieManager cm = CookieManager.getInstance();
+    java.util.List<String> prima = nomiCookie(cm.getCookie(u));
+    String via = "=; Max-Age=0; Path=/; Secure";
+    for (String n : prima) {
+      cm.setCookie(u, n + via);
+      cm.setCookie(u, n + via + "; Domain=" + host);
+      if (n.toLowerCase().matches(".*(cart|carrello|basket|ordin|order).*"))
+        for (String d = host; d.indexOf('.') != d.lastIndexOf('.'); ) { d = d.substring(d.indexOf('.') + 1); cm.setCookie(u, n + via + "; Domain=" + d); }
+    }
+    cm.flush();
+    return "dati del sito cancellati (cookie: " + (prima.isEmpty() ? "nessuno" : android.text.TextUtils.join(", ", prima))
+        + "; rimasti: " + android.text.TextUtils.join(", ", nomiCookie(cm.getCookie(u))) + ")";
+  }
+  static java.util.List<String> nomiCookie(String k) {
+    java.util.List<String> l = new java.util.ArrayList<>();
+    if (k != null) for (String p : k.split(";")) { String n = p.split("=", 2)[0].trim(); if (!n.isEmpty()) l.add(n); }
+    return l;
   }
 
   // Esito subito al ponte (linea comandi, senza aspettare la risposta); poi attesa automatica e comando dopo.
