@@ -26,12 +26,15 @@ final class Memoria {
   static void suono(Context c, String uri, String nome) { p(c).edit().putString("suono", uri).putString("nomeSuono", nome).apply(); }
 
   static Set<String> accesi(Context c) {
-    return new HashSet<>(p(c).getStringSet("accesi", new HashSet<>(Arrays.asList(Regole.CORRENTE, Regole.SEGNALE))));
+    Set<String> s = new HashSet<>(p(c).getStringSet("accesi", new HashSet<>(Arrays.asList(Regole.CORRENTE, Regole.SEGNALE))));
+    // arrivati dopo (28/12): accesi anche per chi aveva gia scelto fra gli altri, finche non tocca un tasto
+    if (!p(c).getBoolean("cassaSuite", false)) { s.add(Regole.CASSA); s.add(Regole.SUITE); }
+    return s;
   }
   static void acceso(Context c, String tipo, boolean si) {
     Set<String> s = accesi(c);
     if (si) s.add(tipo); else s.remove(tipo);
-    p(c).edit().putStringSet("accesi", s).apply();
+    p(c).edit().putStringSet("accesi", s).putBoolean("cassaSuite", true).apply();
   }
 
   /** Vero solo la prima volta: Telegram ripete i messaggi vecchi a ogni notifica nuova. */

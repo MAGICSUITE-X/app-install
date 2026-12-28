@@ -4,9 +4,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Quali messaggi fanno suonare. I testi sono quelli di robotGuardia (Claude-X) e di ALLARMI-X: se cambiano la, vanno cambiati qui. */
+/** Quali messaggi fanno suonare. I testi sono quelli di robotGuardia (Claude-X), di ALLARMI-X e di IPRATICO-X (ALLARME CASSA): se cambiano la, vanno cambiati qui. */
 final class Regole {
-  static final String CORRENTE = "CORRENTE", SEGNALE = "SEGNALE", MUTO = "MUTO", WIFI = "WIFI", STAMPE = "STAMPE", PROVA = "PROVA", NIENTE = "";
+  static final String CORRENTE = "CORRENTE", SEGNALE = "SEGNALE", MUTO = "MUTO", WIFI = "WIFI", STAMPE = "STAMPE", CASSA = "CASSA", SUITE = "SUITE", PROVA = "PROVA", NIENTE = "";
 
   static final class Msg {
     final String testo; final long ora;
@@ -25,6 +25,11 @@ final class Regole {
     String r = primaRiga(testo).toUpperCase(Locale.ITALIAN);
     if (r.contains("\u2705")) return NIENTE;   // spunta verde = tornato tutto a posto
     if (r.contains("PROVA: GLI ALLARMI") || r.contains("PROVA: L'AVVISO")) return PROVA;
+    // solo a inizio riga: le note delle pubblicazioni possono nominare questi allarmi
+    String x = r.replaceFirst("^[^A-Z0-9]+", "");
+    if (x.startsWith("PROVA ALLARME CASSA") || x.startsWith("PROVA ALLARME SUITE")) return PROVA;
+    if (x.startsWith("ALLARME CASSA")) return CASSA;
+    if (x.startsWith("ALLARME SUITE")) return SUITE;
     if (r.contains("MANCA CORRENTE") || r.contains("NON ARRIVA CORRENTE")) return CORRENTE;
     if (r.contains("NESSUN SEGNALE")) return SEGNALE;
     if (r.contains("PROBLEMA ALLA WI-FI")) return WIFI;
@@ -41,6 +46,8 @@ final class Regole {
       case WIFI: return "PROBLEMA WI-FI";
       case STAMPE: return "BIGLIETTI FERMI";
       case MUTO: return "ROBOT MUTO";
+      case CASSA: return "ALLARME CASSA";
+      case SUITE: return "ALLARME SUITE";
       default: return "PROVA";
     }
   }
@@ -54,6 +61,7 @@ final class Regole {
       case WIFI: return r.contains("WI-FI") && r.contains("TORNATA");
       case STAMPE: return r.contains("STAMPE RIPARTITE");
       case MUTO: return r.contains("DI NUOVO");
+      case CASSA: case SUITE: return r.contains(tipo);
       default: return false;
     }
   }

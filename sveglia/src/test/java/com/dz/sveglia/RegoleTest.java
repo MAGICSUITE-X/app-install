@@ -49,6 +49,19 @@ public class RegoleTest {
     assertEquals("Allarmi (laboratorio)", Regole.chat("Allarmi (laboratorio)"));
   }
 
+  /** Testi di IPRATICO-X 1.32.0 (controllo delle 07:30 e 15:30). */
+  @Test public void cassaESuite() {
+    String cassa = "ALLARME CASSA: PREZZI SBAGLIATI (controllo delle 07:30)\nin cassa NON ci sono i prezzi A (mattina).";
+    assertEquals(Regole.CASSA, Regole.tipo(cassa));
+    assertEquals(Regole.CASSA, Regole.tipo("\uD83D\uDD34 ALLARME CASSA: PREZZI SBAGLIATI"));
+    assertEquals(Regole.SUITE, Regole.tipo("ALLARME SUITE\n2 app in rosso"));
+    assertEquals(Regole.PROVA, Regole.tipo("PROVA ALLARME CASSA da IPRATICO-X: nessun problema vero, solo una prova del messaggio."));
+    assertEquals("nota di pubblicazione", "", Regole.tipo("Pubblicata IPRATICO-X: ora manda un Telegram ALLARME CASSA"));
+    assertEquals("ALLARME CASSA", Regole.titolo(cassa));
+    assertEquals(cassa, Regole.daSuonare(Arrays.asList(m(cassa, 1)), new HashSet<>(Arrays.asList(Regole.CASSA))).testo);
+    assertNull("spento", Regole.daSuonare(Arrays.asList(m(cassa, 1)), DUE));
+  }
+
   @Test public void titoli() {
     assertEquals("MANCA CORRENTE", Regole.titolo(CAVO));
     assertEquals("NESSUN SEGNALE", Regole.titolo(MUTO));

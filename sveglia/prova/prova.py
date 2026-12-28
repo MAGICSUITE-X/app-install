@@ -117,9 +117,13 @@ manda("Claude-X", "\u2705 CORRENTE TORNATA in laboratorio. Mancata circa 12 minu
 manda("Claude-X", "\U0001F5A8 3 biglietti fermi da più di 5 minuti.", "d"); time.sleep(4)
 dice(suoni() == ["PROVA"], "corrente tornata e biglietti fermi: non suona")
 
+manda("Claude-X", "ALLARME CASSA: PREZZI SBAGLIATI (controllo delle 07:30)", "g")
+dice(aspetta(lambda: suoni() == ["PROVA", "CASSA"]), "ALLARME CASSA suona")
+sh("cmd statusbar expand-notifications"); time.sleep(2); tocca("HO VISTO") or tocca("Ho visto"); sh("cmd statusbar collapse")
+
 sh("input keyevent KEYCODE_SLEEP"); time.sleep(3)
 manda("Claude-X (2 nuovi messaggi)", CAVO, "e")
-dice(aspetta(lambda: suoni() == ["PROVA", "CORRENTE"]), "MANCA CORRENTE suona a schermo spento")
+dice(aspetta(lambda: suoni() == ["PROVA", "CASSA", "CORRENTE"]), "MANCA CORRENTE suona a schermo spento")
 dice(aspetta(lambda: "Awake" in sh("dumpsys power | grep mWakefulness=")), "lo schermo si accende")
 dice(aspetta(lambda: vede("HO VISTO") and vede("MANCA CORRENTE")), "allarme a tutto schermo a telefono bloccato"); foto("6-allarme"); time.sleep(1.5); foto("6-allarme-dopo")
 dice(open(f"{D}/6-allarme.png", "rb").read() != open(f"{D}/6-allarme-dopo.png", "rb").read(), "lo schermo pulsa")
@@ -131,7 +135,7 @@ tocca("HO VISTO"); time.sleep(2)
 dice("state:started" not in sh(f"dumpsys audio | grep 'usage=USAGE_ALARM'"), "suono fermato dalla pagina")
 
 sh(f"cmd notification disallow_listener {A}"); time.sleep(2); sh(f"cmd notification allow_listener {A}"); time.sleep(5)
-dice(suoni() == ["PROVA", "CORRENTE"], "allarme gia visto: non risuona quando l'ascolto riparte")
+dice(suoni() == ["PROVA", "CASSA", "CORRENTE"], "allarme gia visto: non risuona quando l'ascolto riparte")
 
 sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); sh("input keyevent KEYCODE_HOME")
 pid = sh(f"pidof {P}").strip()

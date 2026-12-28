@@ -132,6 +132,8 @@ public class MainActivity extends Activity {
     l.addView(Vista.testo(this, "Tocca per accendere o spegnere:", 16, false));
     scelta(Regole.CORRENTE, "Manca la corrente");
     scelta(Regole.SEGNALE, "Nessun segnale dal laboratorio");
+    scelta(Regole.CASSA, "Allarme cassa (prezzi sbagliati)");
+    scelta(Regole.SUITE, "Allarme suite");
     scelta(Regole.MUTO, "Robot muto");
     scelta(Regole.WIFI, "Problema alla Wi-Fi");
     scelta(Regole.STAMPE, "Biglietti fermi");
