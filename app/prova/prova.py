@@ -66,6 +66,8 @@ def aspetta(cosa, f, sec):
     print("KO   %s: non successo in %d s\n%s" % (cosa, sec, davanti()), flush=True)
     trova("^$")
     print("     testi:", re.findall(r'(?:text|content-desc)="([^"]+)"', sh("cat /sdcard/v.xml", ok=False)), flush=True)
+    # Perche l'app non e piu davanti: errore dell'app o chiusura decisa dal telefono simulato
+    print(sh("logcat -d -b crash | tail -40; logcat -d -b events,system | grep -E 'am_|wm_|Force stop|Killing' | grep '%s' | tail -40" % APP, ok=False), flush=True)
     raise SystemExit(1)
 
 
