@@ -91,10 +91,6 @@ def tocca(p):
 
 threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8766), S).serve_forever, daemon=True).start()
 adb("install", "-r", APK)
-# I Google Play Services del telefono simulato si riavviano da soli e Android chiude con loro l'app aperta
-# ("depends on provider ...FontsProvider in dying proc com.google.android.gms.persistent"): qui non servono, via.
-print("    ", sh("pm disable-user --user 0 com.google.android.gms", ok=False), flush=True)
-time.sleep(5)
 cam = sh("cmd package resolve-activity --brief -a android.media.action.IMAGE_CAPTURE").splitlines()[-1].split("/")[0]
 print("     fotocamera del telefono simulato:", cam, flush=True)
 for p in ("CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"):
