@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.PendingIntent;
 import android.content.pm.PackageInstaller;
 import android.provider.MediaStore;
@@ -12,6 +13,9 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.LinearGradient;
@@ -871,6 +875,10 @@ public class MainActivity extends Activity {
   @Override
   protected void onActivityResult(int req, int res, Intent data) {
     super.onActivityResult(req, res, data);
+    if (req == SBLOCCO) {
+      esitoSblocco(res == RESULT_OK);
+      return;
+    }
     if (req == SCATTO) {
       if (sceltaFile == null) return;
       boolean ok = res == RESULT_OK && scatto != null && Scatto.piena(this, scatto);
@@ -1482,11 +1490,116 @@ public class MainActivity extends Activity {
     apri(urlInstaller(k));
   }
 
-  void apriApp(JSONObject a) {
+  void apriApp(final JSONObject a) {
+    if (a.optBoolean("blocco")) sblocca(a.optString("nome"), () -> apriAppOra(a), () -> mostraCasa());
+    else apriAppOra(a);
+  }
+
+  void apriAppOra(JSONObject a) {
     corrente = a.optString("id", "");
     kInst = a.optString("k", "");
     titoloAttesa(a.optString("nome", BuildConfig.NOME));
     apri(a.optString("url", ""));
+  }
+
+  // ---------- Blocco con impronta o PIN del telefono (29/12/2026) ----------
+  // Solo per le app che lo chiedono (campo "blocco", messo dall'INSTALLER) o dove lo accende la persona dal menu.
+  // Si usa lo sblocco del telefono: nessun PIN nostro da ricordare o da salvare.
+
+  static final int SBLOCCO = 4716;
+  static final long FUORI_MS = BuildConfig.DEBUG ? 10000L : 5 * 60000L; // compilazione di prova: 10 secondi
+  Runnable siSblocco, noSblocco;
+  long fuoriDa = 0;
+  TextView velo;
+
+  void sblocca(String nome, Runnable si, Runnable no) {
+    if (siSblocco != null) return;
+    KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+    if (km == null || !km.isDeviceSecure()) {
+      // Telefono senza blocco schermo: niente da chiedere, l'app si apre.
+      toast("Per proteggere l'app metti un blocco schermo al telefono");
+      si.run();
+      return;
+    }
+    siSblocco = si;
+    noSblocco = no;
+    try {
+      if (Build.VERSION.SDK_INT >= 30) {
+        new BiometricPrompt.Builder(this)
+            .setTitle(nome)
+            .setSubtitle("Impronta o PIN del telefono")
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build()
+            .authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+              @Override
+              public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                esitoSblocco(true);
+              }
+
+              @Override
+              public void onAuthenticationError(int c, CharSequence m) {
+                esitoSblocco(false);
+              }
+            });
+      } else {
+        startActivityForResult(km.createConfirmDeviceCredentialIntent(nome, "Impronta o PIN del telefono"), SBLOCCO);
+      }
+    } catch (Exception e) {
+      esitoSblocco(false);
+    }
+  }
+
+  void esitoSblocco(boolean ok) {
+    Runnable r = ok ? siSblocco : noSblocco;
+    siSblocco = null;
+    noSblocco = null;
+    if (r != null && !isFinishing() && !isDestroyed()) r.run();
+  }
+
+  /** Rientro dopo piu di 5 minuti fuori: l'app aperta si copre finche non si sblocca. */
+  void ricontrollaBlocco() {
+    long f = fuoriDa;
+    fuoriDa = 0;
+    if (f == 0 || SystemClock.elapsedRealtime() - f < FUORI_MS || corrente.isEmpty() || siSblocco != null) return;
+    JSONObject a = trovaApp(corrente);
+    if (a == null || !a.optBoolean("blocco")) return;
+    if (velo == null) {
+      velo = new TextView(this);
+      velo.setBackgroundColor(NERO);
+      velo.setTextColor(Color.WHITE);
+      velo.setTextSize(20);
+      velo.setGravity(Gravity.CENTER);
+      velo.setClickable(true);
+    }
+    velo.setText(a.optString("nome"));
+    if (velo.getParent() == null) root.addView(velo, new FrameLayout.LayoutParams(-1, -1));
+    sblocca(a.optString("nome"), this::togliVelo, () -> {
+      mostraCasa();
+      togliVelo();
+    });
+  }
+
+  void togliVelo() {
+    if (velo != null) root.removeView(velo);
+  }
+
+  void cambiaBlocco(final JSONObject o) {
+    final boolean ora = o.optBoolean("blocco");
+    sblocca(o.optString("nome"), () -> {
+      JSONArray a = leggiApps();
+      try {
+        for (int i = 0; i < a.length(); i++) {
+          JSONObject x = a.optJSONObject(i);
+          if (x != null && o.optString("id").equals(x.optString("id"))) x.put("blocco", !ora);
+        }
+      } catch (Exception e) {
+        return;
+      }
+      salvaApps(a);
+      aggiornaCasa();
+      toast(ora ? "Blocco tolto" : "Si apre con impronta o PIN");
+    }, () -> { });
   }
 
   void aggiornaApp(JSONObject a) {
@@ -1564,6 +1677,10 @@ public class MainActivity extends Activity {
       if (k.isEmpty()) k = kInst;
       JSONObject nuovo = new JSONObject();
       nuovo.put("id", id).put("nome", nome).put("url", url).put("colore", col).put("k", k);
+      // La scelta della persona sul blocco vale piu di quella dell'INSTALLER.
+      JSONObject prima = trovaApp(id);
+      if (prima != null && prima.has("blocco")) nuovo.put("blocco", prima.optBoolean("blocco"));
+      else if (x.optBoolean("blocco")) nuovo.put("blocco", true);
       JSONArray a = leggiApps(), b = new JSONArray();
       boolean messo = false;
       for (int i = 0; i < a.length(); i++) {
@@ -1726,14 +1843,16 @@ public class MainActivity extends Activity {
   }
 
   void menuApp(final JSONObject o) {
-    String[] voci = {"Apri", "Aggiorna l'app", "Disinstalla l'app", "Togli dall'elenco"};
+    String[] voci = {"Apri", "Aggiorna l'app", "Disinstalla l'app", "Togli dall'elenco",
+        o.optBoolean("blocco") ? "Togli impronta o PIN" : "Blocca con impronta o PIN"};
     new AlertDialog.Builder(this)
         .setTitle(o.optString("nome"))
         .setItems(voci, (d, i) -> {
           if (i == 0) apriApp(o);
           else if (i == 1) aggiornaApp(o);
           else if (i == 2) disinstallaApp(o);
-          else togliApp(o.optString("id"));
+          else if (i == 3) togliApp(o.optString("id"));
+          else cambiaBlocco(o);
         })
         .show();
   }
@@ -1911,6 +2030,18 @@ public class MainActivity extends Activity {
   }
 
   // ---------- Ciclo di vita ----------
+
+  @Override
+  protected void onStart() {
+    super.onStart();
+    ricontrollaBlocco();
+  }
+
+  @Override
+  protected void onStop() {
+    fuoriDa = SystemClock.elapsedRealtime();
+    super.onStop();
+  }
 
   @Override
   protected void onResume() {

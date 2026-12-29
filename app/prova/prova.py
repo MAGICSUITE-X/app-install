@@ -11,6 +11,7 @@ os.makedirs(D, exist_ok=True)
 foto = []
 ELENCO = [{"id": i, "nome": n, "url": "http://10.0.2.2:8766/", "colore": "#534AB7", "k": "PROV-APRO-VAAA"}
           for i, n in (("dispensa-di-yari", "DISPENSA"), ("altra-app", "ALTRA"))]
+ELENCO.append(dict(ELENCO[1], id="app-bloccata", nome="BLOCCATA", blocco=True))
 
 # «Scatta» = stesso campo di DISPENSA; «Galleria» = campo senza capture, deve restare la scelta dei file.
 PAGINA = b"""<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Prova</title>
@@ -135,5 +136,57 @@ apri("ALTRA")
 tocca(aspetta("   pagina di un'altra app", lambda: trova(r'(text|content-desc)="SCATTA'), 90))
 aspetta("6. nelle altre app «Scatta» resta la scelta dei file", lambda: davanti() and APP not in davanti() and cam not in davanti(), 30)
 schermata("6-altra-app")
+# Blocco con impronta o PIN del telefono (29/12/2026): solo l'app che lo ha acceso.
+PIN = r'(resource-id="[^"]*(lockPassword|password_entry|pinEntry)[^"]*"|text="Impronta o PIN del telefono")'
+PAG, CASA = r'(text|content-desc)="SCATTA', r'text="BLOCCATA"'
+sh("locksettings set-pin 1234")
+apri("ALTRA")
+aspetta("7. app senza blocco: si apre subito anche con il PIN sul telefono", lambda: trova(PAG), 90)
+apri("BLOCCATA")
+aspetta("8. app con blocco: chiede impronta o PIN", lambda: trova(PIN), 40)
+schermata("8-blocco")
+assert not trova(PAG), "KO   8. pagina visibile prima dello sblocco"
+sh("input keyevent KEYCODE_BACK")
+time.sleep(3)
+if trova(PIN):
+    sh("input keyevent KEYCODE_BACK")  # il primo indietro puo chiudere solo la tastiera
+aspetta("9. annullato: torna all'elenco", lambda: not trova(PIN) and trova(CASA) and not trova(PAG), 30)
+
+
+def scrivi_pin(cosa):
+    aspetta(cosa + ": chiede il PIN", lambda: trova(PIN), 40)
+    time.sleep(2)
+    sh("input text 1234")
+    sh("input keyevent KEYCODE_ENTER")
+
+
+tocca(aspetta("   elenco", lambda: trova(CASA), 20))
+scrivi_pin("10")
+aspetta("10. PIN giusto: l'app si apre", lambda: trova(PAG), 90)
+schermata("10-aperta")
+
+
+def fuori(sec):
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(sec)
+    sh("am start -W -n %s/com.dz.install.MainActivity" % APP)
+
+
+fuori(3)
+aspetta("11. rientro subito: niente richiesta", lambda: trova(PAG) and not trova(PIN), 30)
+fuori(13)
+scrivi_pin("12. rientro dopo un po'")
+aspetta("12. sbloccata: la pagina e ancora li", lambda: trova(PAG), 30)
+fuori(13)
+aspetta("13. rientro dopo un po', annullato", lambda: trova(PIN), 40)
+sh("input keyevent KEYCODE_BACK")
+time.sleep(3)
+if trova(PIN):
+    sh("input keyevent KEYCODE_BACK")
+aspetta("13. torna all'elenco, pagina chiusa", lambda: trova(CASA) and not trova(PAG), 30)
+schermata("13-elenco")
+sh("locksettings clear --old 1234")
+apri("BLOCCATA")
+aspetta("14. telefono senza blocco schermo: si apre", lambda: trova(PAG), 90)
 assert APP not in sh("logcat -d -b crash", ok=False), "KO   l'app si e chiusa"
 print("TUTTO OK", flush=True)
