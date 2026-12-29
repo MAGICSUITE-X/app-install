@@ -56,7 +56,7 @@ jobs:
         run: |
           F="apps/${{ matrix.app }}.json"
           NOME=$(jq -r '.nome // empty' "$F"); COLORE=$(jq -r '.colore // "#534AB7"' "$F"); PK=$(jq -r '.pacchetto // empty' "$F")
-          UNICO=$(jq -r '.unico // false' "$F"); SERV=$(jq -r '.servizio // empty' "$F"); FJ=$(jq -r '.file // empty' "$F")
+          UNICO=$(jq -r '.unico // false' "$F"); SERV=$(jq -r '.servizio // empty' "$F"); AMICI=$(jq -r '.amici // false' "$F"); FJ=$(jq -r '.file // empty' "$F")
           echo "$NOME" | grep -qE "^[A-Za-z0-9 ._'!àèéìòùÀÈÉÌÒÙ-]{1,30}$" || { echo "Nome non valido: $NOME"; exit 1; }
           echo "$COLORE" | grep -qE '^#[0-9A-Fa-f]{6}$' || { echo "Colore non valido: $COLORE"; exit 1; }
           if [ "$UNICO" = "true" ]; then
@@ -69,7 +69,7 @@ jobs:
           fi
           FILE="${FJ:-$(echo "$NOME" | sed "s/[^A-Za-z0-9]\+/-/g; s/^-//; s/-$//")-install.apk}"
           echo "$FILE" | grep -qE '^[A-Za-z0-9._-]{1,60}\.apk$' || { echo "File non valido: $FILE"; exit 1; }
-          { echo "NOME=$NOME"; echo "COLORE=$COLORE"; echo "PK=$PK"; echo "FILE=$FILE"; echo "UNICO=$UNICO"; echo "SERV=$SERV"; echo "TITOLO=$TITOLO"; } >> "$GITHUB_ENV"
+          { echo "NOME=$NOME"; echo "COLORE=$COLORE"; echo "PK=$PK"; echo "FILE=$FILE"; echo "UNICO=$UNICO"; echo "SERV=$SERV"; echo "AMICI=$AMICI"; echo "TITOLO=$TITOLO"; } >> "$GITHUB_ENV"
 
       - name: Prepara la chiave di firma
         env:
@@ -85,9 +85,13 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace \
             -PappId="${{ matrix.app }}" -PappNome="$NOME" -PappColore="$COLORE" \
             -PappUrl="$( [ "$UNICO" = "true" ] && echo "$INSTALLER" || echo "$INSTALLER?p=$PK&apk=1" )" \
-            -PappUnico="$UNICO" -PappServizio="$SERV" -PverCode="${{ github.run_number }}"
+            -PappUnico="$UNICO" -PappAmici="$AMICI" -PappServizio="$SERV" -PverCode="${{ github.run_number }}"
           cp app/build/outputs/apk/release/app-release.apk "$FILE"
           rm -f "$KS_FILE"
+
+      - name: Controlla i permessi (amici senza quelli del robot, robot con l'accessibilita)
+        if: env.UNICO == 'true'
+        run: python3 app/prova/amici.py "$FILE" "$( [ "$AMICI" = "true" ] && echo amici || echo robot )"
 
       - name: Controlla la firma
         run: |
