@@ -141,6 +141,8 @@ schermata("6-altra-app")
 # Blocco con impronta o PIN del telefono (29/12/2026): solo l'app che lo ha acceso.
 PIN = r'(resource-id="[^"]*(lockPassword|password_entry|pinEntry)[^"]*"|text="Impronta o PIN del telefono")'
 PAG, CASA = r'(text|content-desc)="SCATTA', r'text="BLOCCATA"'
+sh("input keyevent KEYCODE_BACK")  # chiude la galleria rimasta aperta dal punto 6
+aspetta("   galleria chiusa", lambda: APP in davanti(), 20)
 sh("locksettings set-pin 1234")
 apri("ALTRA")
 aspetta("7. app senza blocco: si apre subito anche con il PIN sul telefono", lambda: trova(PAG), 90)
