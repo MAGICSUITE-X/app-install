@@ -1580,10 +1580,7 @@ public class MainActivity extends Activity {
 
   void chiediVelo() {
     if (velo == null || velo.getParent() == null) return;
-    sblocca(String.valueOf(velo.getTag()), this::togliVelo, () -> {
-      mostraCasa();
-      togliVelo();
-    });
+    sblocca(String.valueOf(velo.getTag()), this::togliVelo, this::mostraCasa);
   }
 
   void togliVelo() {
@@ -1872,6 +1869,7 @@ public class MainActivity extends Activity {
     chiudiFinestre();
     aggiornaCasa();
     casa.setVisibility(View.VISIBLE);
+    togliVelo(); // la pagina bloccata si chiude: il velo non serve piu
     scopri();
     if (web != null) {
       web.stopLoading();
