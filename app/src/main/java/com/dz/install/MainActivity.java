@@ -509,6 +509,7 @@ public class MainActivity extends Activity {
     if (web == null) return;
     ultimo = u;
     if (casa != null) casa.setVisibility(View.GONE);
+    web.setVisibility(View.VISIBLE);
     finMenu = null;
     chiudiFinestre();
     copri();
@@ -700,6 +701,10 @@ public class MainActivity extends Activity {
     }
     // MAGICBROWSER-X: la pagina dell'app apre il browser con link del ponte e PIN (dz-browser:PIN|https://script.google.com/.../exec).
     if (m.startsWith("dz-browser:")) {
+      if (BuildConfig.AMICI) {
+        toast("MAGICBROWSER-X non funziona in questa versione di " + BuildConfig.NOME);
+        return;
+      }
       int p = m.indexOf('|');
       String pin = p > 11 ? m.substring(11, p).trim() : "", link = p > 0 ? m.substring(p + 1).trim() : "";
       // ROBOT-X (11/12/2026): dz-browser:PIN|link|robot = telefono dedicato agli ordini (modalita robot del browser).
@@ -992,6 +997,7 @@ public class MainActivity extends Activity {
   void apriImpostazione(String url, boolean spegni) {
     if (web == null) return;
     if (casa != null) casa.setVisibility(View.GONE);
+    web.setVisibility(View.VISIBLE);
     finMenu = null;
     chiudiFinestre();
     menuSpegni = spegni;
@@ -1869,6 +1875,7 @@ public class MainActivity extends Activity {
     chiudiFinestre();
     aggiornaCasa();
     casa.setVisibility(View.VISIBLE);
+    if (web != null) web.setVisibility(View.INVISIBLE); // la pagina sotto l'elenco non si deve poter leggere (app bloccate)
     togliVelo(); // la pagina bloccata si chiude: il velo non serve piu
     scopri();
     if (web != null) {

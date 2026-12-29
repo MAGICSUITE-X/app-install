@@ -10,6 +10,8 @@ val appColore = prop("appColore", "#534AB7")
 val appUrl = prop("appUrl", "")
 val verCode = prop("verCode", "1").toInt()
 val appUnico = prop("appUnico", "false") == "true"
+// APPINSTALL-X per gli amici: src/amici/AndroidManifest.xml, senza accessibilita e permessi del telefono robot (Play Protect la bloccava).
+val appAmici = prop("appAmici", "false") == "true"
 val appServizio = prop("appServizio", "")
 val pacchetto = "com.dz.install." + appId.lowercase().replace(Regex("[^a-z0-9]"), "_")
     .let { if (it.first().isDigit()) "a$it" else it }
@@ -32,11 +34,14 @@ android {
     buildConfigField("String", "APP_ID", javaStr(appId))
     buildConfigField("String", "INSTALLER", javaStr(appUrl))
     buildConfigField("boolean", "UNICO", appUnico.toString())
+    buildConfigField("boolean", "AMICI", appAmici.toString())
     buildConfigField("String", "SERVIZIO", javaStr(appServizio))
     // APPINSTALL-X apre i link dzapp://chiave?k=...; gli APK per una sola app hanno uno schema loro, mai usato.
     manifestPlaceholders["dzScheme"] = if (appUnico) "dzapp" else "dzapp-" + appId.lowercase().replace(Regex("[^a-z0-9]"), "-")
     buildConfigField("int", "COLORE", coloreInt)
   }
+
+  if (appAmici) sourceSets.getByName("main").manifest.srcFile("src/amici/AndroidManifest.xml")
 
   buildFeatures {
     buildConfig = true

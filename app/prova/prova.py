@@ -6,7 +6,7 @@ Uso: prova.py APK CARTELLA_ESITI   (APK debug compilato con -PappId=dz-app -Papp
 import http.server, json, os, re, subprocess, sys, threading, time
 
 APK, D = sys.argv[1:3]
-APP = "com.dz.install.dz_app"
+APP = "com.dz.install.appinstall_x" if "amici" in os.path.basename(APK) else "com.dz.install.dz_app"
 os.makedirs(D, exist_ok=True)
 foto = []
 ELENCO = [{"id": i, "nome": n, "url": "http://10.0.2.2:8766/", "colore": "#534AB7", "k": "PROV-APRO-VAAA"}
