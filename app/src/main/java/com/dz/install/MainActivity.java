@@ -1554,11 +1554,12 @@ public class MainActivity extends Activity {
     Runnable r = ok ? siSblocco : noSblocco;
     siSblocco = null;
     noSblocco = null;
+    fuoriDa = 0; // il tempo passato a scrivere il PIN non conta come "fuori"
     if (r != null && !isFinishing() && !isDestroyed()) r.run();
   }
 
-  /** Rientro dopo piu di 5 minuti fuori: l'app aperta si copre finche non si sblocca. */
-  void ricontrollaBlocco() {
+  /** Rientro dopo piu di 5 minuti fuori: l'app aperta si copre (onStart) e poi chiede lo sblocco (onResume). */
+  void copriSeBloccata() {
     long f = fuoriDa;
     fuoriDa = 0;
     if (f == 0 || SystemClock.elapsedRealtime() - f < FUORI_MS || corrente.isEmpty() || siSblocco != null) return;
@@ -1570,11 +1571,16 @@ public class MainActivity extends Activity {
       velo.setTextColor(Color.WHITE);
       velo.setTextSize(20);
       velo.setGravity(Gravity.CENTER);
-      velo.setClickable(true);
+      velo.setOnClickListener(v -> chiediVelo());
     }
-    velo.setText(a.optString("nome"));
+    velo.setText("Tocca per sbloccare");
+    velo.setTag(a.optString("nome"));
     if (velo.getParent() == null) root.addView(velo, new FrameLayout.LayoutParams(-1, -1));
-    sblocca(a.optString("nome"), this::togliVelo, () -> {
+  }
+
+  void chiediVelo() {
+    if (velo == null || velo.getParent() == null) return;
+    sblocca(String.valueOf(velo.getTag()), this::togliVelo, () -> {
       mostraCasa();
       togliVelo();
     });
@@ -2034,7 +2040,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onStart() {
     super.onStart();
-    ricontrollaBlocco();
+    copriSeBloccata();
   }
 
   @Override
@@ -2048,6 +2054,7 @@ public class MainActivity extends Activity {
     super.onResume();
     if (web != null) web.onResume();
     if (coperto) avviaAttesa();
+    if (velo != null && velo.getParent() != null) h.post(this::chiediVelo);
   }
 
   @Override

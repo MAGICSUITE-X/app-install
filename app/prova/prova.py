@@ -64,6 +64,8 @@ def aspetta(cosa, f, sec):
         time.sleep(1)
     schermata("ko")
     print("KO   %s: non successo in %d s\n%s" % (cosa, sec, davanti()), flush=True)
+    trova("^$")
+    print("     testi:", re.findall(r'(?:text|content-desc)="([^"]+)"', sh("cat /sdcard/v.xml", ok=False)), flush=True)
     raise SystemExit(1)
 
 
@@ -73,7 +75,7 @@ def davanti():
 
 def trova(modello):
     """Centro del primo elemento sullo schermo che corrisponde (testo o id)."""
-    sh("uiautomator dump /sdcard/v.xml", ok=False)
+    sh("rm -f /sdcard/v.xml; uiautomator dump /sdcard/v.xml", ok=False)  # senza rm resterebbe la schermata di prima
     for n in re.findall(r"<node [^>]*>", sh("cat /sdcard/v.xml", ok=False)):
         if re.search(modello, n):
             x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups())
