@@ -1267,7 +1267,7 @@ public class MainActivity extends Activity {
   // ---------- Aggiornamento di questa APK (come il Viewer 1.10) ----------
   // Versione e APK dalla release pubblica di questa app (tag = APP_ID, note "NOME - versione 1.N - ...").
   static final String AZIONE_INSTALLA = "com.dz.install.INSTALLA";
-  static final String URL_REL = "https://api.github.com/repos/milkbarandcoffe-web/app-install/releases/tags/";
+  static final String URL_REL = "https://api.github.com/repos/MAGICSUITE-X/app-install/releases/tags/";
   volatile boolean aggiornando = false;
 
   String versioneMia() {

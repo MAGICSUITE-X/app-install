@@ -24,7 +24,7 @@ import org.json.JSONObject;
 final class Aggiorna {
   private Aggiorna() { }
 
-  static final String URL_REL = "https://api.github.com/repos/milkbarandcoffe-web/app-install/releases/tags/visual-robot";
+  static final String URL_REL = "https://api.github.com/repos/MAGICSUITE-X/app-install/releases/tags/visual-robot";
   static volatile String stato = "";
   static volatile long ultimo = 0;
 
