@@ -1345,36 +1345,43 @@ public class BrowserActivity extends Activity {
         corpo.put("condividi", condividi);
         corpo.put("dev", idTelefono(this));
         byte[] dati = corpo.toString().getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        biscotti(c, url);
-        c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(30000);
-        c.setRequestMethod("POST");
-        c.setDoOutput(true);
-        c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        try (OutputStream o = c.getOutputStream()) { o.write(dati); }
-        int code = c.getResponseCode();
-        for (int i = 0; i < 5 && code >= 300 && code < 400; i++) {
-          String dove = c.getHeaderField("Location");
-          c.disconnect();
-          if (dove == null) break;
-          c = (HttpURLConnection) new URL(dove).openConnection();
-          biscotti(c, dove);
+        boolean nudo = senzaConto(url);
+        for (int giro = 0; giro < 2; giro++, nudo = !nudo) {
+          HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+          if (!nudo) biscotti(c, url);
           c.setInstanceFollowRedirects(false);
           c.setConnectTimeout(15000);
           c.setReadTimeout(30000);
-          code = c.getResponseCode();
+          c.setRequestMethod("POST");
+          c.setDoOutput(true);
+          c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+          try (OutputStream o = c.getOutputStream()) { o.write(dati); }
+          int code = c.getResponseCode();
+          for (int i = 0; i < 5 && code >= 300 && code < 400; i++) {
+            String dove = c.getHeaderField("Location");
+            c.disconnect();
+            if (dove == null) break;
+            c = (HttpURLConnection) new URL(dove).openConnection();
+            if (!nudo) biscotti(c, dove);
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            code = c.getResponseCode();
+          }
+          InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+          ByteArrayOutputStream o = new ByteArrayOutputStream();
+          byte[] buf = new byte[8192];
+          int l;
+          while (in != null && (l = in.read(buf)) > 0) o.write(buf, 0, l);
+          c.disconnect();
+          String t = o.toString("UTF-8");
+          try { r = new JSONObject(t); if (giro > 0) segnaConto(url, nudo); break; }
+          catch (Exception e) {
+            boolean html = t.contains("<html") || t.contains("<!DOCTYPE");
+            if (r == null) r = new JSONObject().put("ok", false).put("msg", html ? "il motore chiede l'accesso Google (HTTP " + code + "): apri l'app in APPINSTALL-X e rientra con Google" : "risposta non valida (HTTP " + code + ")");
+            if (!html || robot()) break; // telefono robot: come sempre, una chiamata sola con l'account
+          }
         }
-        InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
-        ByteArrayOutputStream o = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int l;
-        while (in != null && (l = in.read(buf)) > 0) o.write(buf, 0, l);
-        c.disconnect();
-        String t = o.toString("UTF-8");
-        try { r = new JSONObject(t); }
-        catch (Exception e) { r = new JSONObject().put("ok", false).put("msg", t.contains("<html") || t.contains("<!DOCTYPE") ? "il motore chiede l'accesso Google (HTTP " + code + "): apri l'app in APPINSTALL-X e rientra con Google" : "risposta non valida (HTTP " + code + ")"); }
       } catch (Exception e) {
         try { r = new JSONObject().put("ok", false).put("msg", String.valueOf(e.getMessage())); } catch (Exception x) { }
       }
@@ -1395,6 +1402,11 @@ public class BrowserActivity extends Activity {
   static void biscotti(HttpURLConnection c, String u) {
     try { String k = CookieManager.getInstance().getCookie(u); if (k != null && !k.isEmpty()) c.setRequestProperty("Cookie", k); } catch (Exception e) { }
   }
+
+  // 02/01/2027: app pubblicata per qualsiasi account (INSTALLER 5.8) e piu account collegati: coi cookie Google puo rispondere la sua pagina
+  // di errore. Allora si riprova senza, e per quel link si ricorda quale modo va.
+  boolean senzaConto(String url) { return !robot() && url.equals(prefs.getString("ponteSenza", "")); }
+  void segnaConto(String url, boolean senza) { prefs.edit().putString("ponteSenza", senza ? url : "").apply(); }
 
   // Ultimo invio scritto sul tasto CONDIVIDI: verde "pagina inviata HH:mm:ss" oppure arancio con l'errore (per capire subito se arriva al motore).
   void segnale(String t, boolean ok) {
@@ -1493,7 +1505,7 @@ public class BrowserActivity extends Activity {
       try {
         String u = url + (url.contains("?") ? "&" : "?") + "api=pagina&k=" + java.net.URLEncoder.encode(k, "UTF-8");
         HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
-        biscotti(c, u);
+        if (!senzaConto(url)) biscotti(c, u);
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
@@ -1503,7 +1515,7 @@ public class BrowserActivity extends Activity {
           c.disconnect();
           if (dove == null) break;
           c = (HttpURLConnection) new URL(dove).openConnection();
-          biscotti(c, dove);
+          if (!senzaConto(url)) biscotti(c, dove);
           c.setInstanceFollowRedirects(false);
           c.setConnectTimeout(15000);
           c.setReadTimeout(30000);

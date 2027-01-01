@@ -56,6 +56,9 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import android.window.OnBackInvokedDispatcher;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -182,6 +185,9 @@ public class MainActivity extends Activity {
   String ultimo = "";
   String chiaveAttesa = "";
   boolean zoomPrincipale = false;
+  // Pagina aperta senza account Google (profilo a parte della WebView); provata = gia tentato in questa apertura.
+  boolean webPulita = false;
+  boolean provata = false;
 
   /** Misure della pagina per Info: dimensioni, densita, zoom, bordi di sistema visti dalla pagina. */
   static final String JS_MISURE =
@@ -485,7 +491,8 @@ public class MainActivity extends Activity {
 
   void creaWeb(boolean carica) {
     creaClient();
-    web = nuovaWeb(true);
+    web = nuovaWeb(true, false);
+    webPulita = false;
     contenuto.addView(web, 0, new FrameLayout.LayoutParams(-1, -1));
     Bundle st = salvato;
     salvato = null;
@@ -512,15 +519,152 @@ public class MainActivity extends Activity {
     web.setVisibility(View.VISIBLE);
     finMenu = null;
     chiudiFinestre();
+    JSONObject a = corrente.isEmpty() ? null : trovaApp(corrente);
+    cambiaWeb(a != null && a.optBoolean("senza") && u.equals(a.optString("url")) && conProfili());
     copri();
     web.loadUrl(u);
+  }
+
+  // ---------- App sempre apribili (02/01/2027, Daniel) ----------
+  // Con piu account Google collegati (anche dal browser MAGICBROWSER-X) Google puo rispondere "Impossibile aprire il file" pure per le app
+  // aperte a tutti. La pagina si apre come sempre; solo se arriva l'errore si riprova in un profilo senza account, e se va l'app resta li
+  // (campo "senza"). Le app che funzionano non cambiano profilo: la loro memoria sul telefono resta dov'e.
+
+  static final String PROFILO = "app-senza-account";
+
+  static boolean conProfili() {
+    try {
+      return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE);
+    } catch (Throwable e) {
+      return false;
+    }
+  }
+
+  void cambiaWeb(boolean pulita) {
+    if (web == null || webPulita == pulita) return;
+    final WebView vecchia = web;
+    web = nuovaWeb(true, pulita);
+    webPulita = pulita;
+    daLogin = false;
+    verificaLogin = false;
+    contenuto.addView(web, 0, new FrameLayout.LayoutParams(-1, -1));
+    contenuto.removeView(vecchia);
+    vecchia.stopLoading();
+    h.post(vecchia::destroy);
+  }
+
+  static boolean paginaGas(String u) {
+    String host = u == null ? null : Uri.parse(u).getHost();
+    return host != null && (host.equals("script.google.com") || host.equals("drive.google.com") || host.equals("docs.google.com")
+        || (BuildConfig.DEBUG && host.equals("10.0.2.2")));
+  }
+
+  static boolean paginaLogin(String u) {
+    Uri x = u == null ? null : Uri.parse(u);
+    if (x == null || x.getHost() == null) return false;
+    return x.getHost().startsWith("accounts.google.")
+        || (BuildConfig.DEBUG && x.getHost().equals("10.0.2.2") && String.valueOf(x.getPath()).startsWith("/accounts"));
+  }
+
+  /** La pagina finita e l'app o un errore di Google? Due letture, perche il riquadro dell'app puo arrivare un attimo dopo. */
+  void verificaApp(final boolean seconda) {
+    if (web == null || corrente.isEmpty() || !finestre.isEmpty() || !paginaGas(web.getUrl()) || paginaLogin(web.getUrl())) return;
+    final String id = corrente;
+    final WebView w = web;
+    final JSONObject a = trovaApp(id);
+    if (a == null || !ultimo.equals(a.optString("url"))) return;
+    w.evaluateJavascript(JS_PAGINA_APP, r -> {
+      if (w != web || !id.equals(corrente)) return;
+      if ("\"1\"".equals(r)) {
+        if (webPulita && !a.optBoolean("senza")) segnaSenza(id, true);
+        return;
+      }
+      if (!"\"0\"".equals(r) || webPulita || provata || !conProfili()) return;
+      if (!seconda) {
+        h.postDelayed(() -> {
+          if (w == web && id.equals(corrente)) verificaApp(true);
+        }, 800);
+        return;
+      }
+      provata = true;
+      cambiaWeb(true);
+      copri();
+      web.loadUrl(ultimo);
+    });
+  }
+
+  void segnaSenza(String id, boolean si) {
+    JSONArray a = leggiApps();
+    for (int i = 0; i < a.length(); i++) {
+      JSONObject o = a.optJSONObject(i);
+      if (o == null || !id.equals(o.optString("id"))) continue;
+      try {
+        if (si) o.put("senza", true);
+        else o.remove("senza");
+      } catch (Exception e) {
+        return;
+      }
+    }
+    salvaApps(a);
+  }
+
+  /** Senza account Google chiede di entrare: l'app e pubblicata solo per chi l'ha installata. */
+  void serveConto() {
+    final String id = corrente;
+    final JSONObject a = trovaApp(id);
+    if (a == null) return;
+    segnaSenza(id, false);
+    mostraCasa();
+    cambiaWeb(false);
+    web.setVisibility(View.INVISIBLE);
+    new AlertDialog.Builder(this)
+        .setTitle(a.optString("nome"))
+        .setMessage("Questa app si apre solo con l'account Google che l'ha installata, e adesso ne è collegato un altro.\n\n"
+            + "CAMBIA ACCOUNT esce dagli account Google collegati in " + BuildConfig.NOME + " e ti fa entrare con quello giusto.")
+        .setPositiveButton("CAMBIA ACCOUNT", (d, w) -> esciGoogle(() -> {
+          JSONObject o = trovaApp(id);
+          if (o != null) apriAppOra(o);
+        }))
+        .setNegativeButton("ANNULLA", null)
+        .show();
+  }
+
+  /** Toglie solo gli accessi Google: quelli degli altri siti (Pienissimo) e i dati delle app restano. */
+  void esciGoogle(final Runnable poi) {
+    CookieManager cm = CookieManager.getInstance();
+    ArrayList<String> siti = new ArrayList<>();
+    for (String n : new String[] {"accounts", "script", "drive", "docs", "myaccount", "www"}) siti.add("https://" + n + ".google.com/");
+    siti.add("https://accounts.google.it/");
+    siti.add("https://www.google.it/");
+    if (BuildConfig.DEBUG) siti.add("http://10.0.2.2:8766/");
+    for (String u : siti) {
+      String host = Uri.parse(u).getHost(), via = "=; Max-Age=0; Path=/" + (u.startsWith("https") ? "; Secure" : "");
+      for (String n : BrowserActivity.nomiCookie(cm.getCookie(u))) {
+        cm.setCookie(u, n + via);
+        if (u.startsWith("https")) {
+          cm.setCookie(u, n + via + "; Domain=" + host);
+          cm.setCookie(u, n + via + "; Domain=" + host.substring(host.indexOf('.') + 1));
+        }
+      }
+    }
+    // Le richieste si fanno in fila: quando torna questa, le altre sono finite.
+    cm.setCookie("https://accounts.google.com/", "dz_x=; Max-Age=0; Path=/; Secure", ok -> h.post(() -> {
+      cm.flush();
+      if (!isFinishing() && !isDestroyed()) poi.run();
+    }));
   }
 
   // ---------- WebView ----------
 
   @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
-  WebView nuovaWeb(boolean principale) {
+  WebView nuovaWeb(boolean principale, boolean pulita) {
     WebView w = new WebView(this);
+    CookieManager cm = CookieManager.getInstance();
+    if (pulita) {
+      // Prima di ogni altra cosa sulla WebView, se no Android non accetta il cambio di profilo.
+      cm = ProfileStore.getInstance().getOrCreateProfile(PROFILO).getCookieManager();
+      WebViewCompat.setProfile(w, PROFILO);
+    }
     w.setBackgroundColor(NERO);
     WebSettings s = w.getSettings();
     s.setJavaScriptEnabled(true);
@@ -534,7 +678,6 @@ public class MainActivity extends Activity {
     s.setSupportZoom(!principale);
     s.setBuiltInZoomControls(!principale);
     s.setDisplayZoomControls(false);
-    CookieManager cm = CookieManager.getInstance();
     cm.setAcceptCookie(true);
     cm.setAcceptThirdPartyCookies(w, true);
     w.addJavascriptInterface(new Ponte(w), "DZ");
@@ -767,6 +910,11 @@ public class MainActivity extends Activity {
       public void onPageStarted(WebView v, String u, Bitmap f) {
         aiuto(v, u);
         if (v != web) return;
+        if (webPulita && paginaLogin(u)) {
+          v.stopLoading();
+          h.post(MainActivity.this::serveConto);
+          return;
+        }
         segnaLogin(Uri.parse(u).getHost());
         if (zoomPrincipale) {
           zoomPrincipale = false;
@@ -809,6 +957,8 @@ public class MainActivity extends Activity {
         if (verificaLogin && gas) {
           verificaLogin = false;
           h.postDelayed(MainActivity.this::verificaDopoLogin, 400);
+        } else if (!corrente.isEmpty() && paginaGas(u)) {
+          h.postDelayed(() -> verificaApp(false), 400);
         }
       }
 
@@ -828,7 +978,7 @@ public class MainActivity extends Activity {
     chrome = new WebChromeClient() {
       @Override
       public boolean onCreateWindow(WebView v, boolean dialog, boolean user, Message msg) {
-        WebView p = finestra(TESTO_AIUTO);
+        WebView p = finestra(TESTO_AIUTO, webPulita && v != finMenu);
         ((WebView.WebViewTransport) msg.obj).setWebView(p);
         msg.sendToTarget();
         return true;
@@ -908,8 +1058,8 @@ public class MainActivity extends Activity {
   }
 
   /** Finestra sopra l'app con la barra "TORNA A NOME" e una tendina di aiuto (testo aperto = testo). */
-  WebView finestra(final String testo) {
-    WebView p = nuovaWeb(false);
+  WebView finestra(final String testo, boolean pulita) {
+    WebView p = nuovaWeb(false, pulita);
     FrameLayout f = new FrameLayout(MainActivity.this);
     f.setBackgroundColor(NERO);
     f.setTag(p);
@@ -1001,7 +1151,7 @@ public class MainActivity extends Activity {
     finMenu = null;
     chiudiFinestre();
     menuSpegni = spegni;
-    finMenu = finestra(spegni ? TESTO_AIUTO : TESTO_PERMESSI);
+    finMenu = finestra(spegni ? TESTO_AIUTO : TESTO_PERMESSI, false);
     finMenu.loadUrl(url);
   }
 
@@ -1163,6 +1313,7 @@ public class MainActivity extends Activity {
     if (h == null || sch == null) return false;
     if (!sch.equals("https") && !sch.equals("http")) return false;
     h = h.toLowerCase();
+    if (BuildConfig.DEBUG && h.equals("10.0.2.2")) return true; // prova sul telefono simulato
     if (h.equals("script.google.com") || h.endsWith(".googleusercontent.com")) return true;
     if (h.startsWith("accounts.google.") || h.equals("accounts.youtube.com")
         || h.equals("myaccount.google.com")) return true;
@@ -1504,6 +1655,7 @@ public class MainActivity extends Activity {
   void apriAppOra(JSONObject a) {
     corrente = a.optString("id", "");
     kInst = a.optString("k", "");
+    provata = false;
     titoloAttesa(a.optString("nome", BuildConfig.NOME));
     apri(a.optString("url", ""));
   }
@@ -1638,6 +1790,7 @@ public class MainActivity extends Activity {
       return;
     }
     if (casa != null && casa.getVisibility() == View.VISIBLE) return;
+    provata = false;
     if (!ultimo.isEmpty()) apri(ultimo);
     else mostraCasa();
   }
@@ -1690,6 +1843,7 @@ public class MainActivity extends Activity {
       JSONObject prima = trovaApp(id);
       if (prima != null && prima.has("blocco")) nuovo.put("blocco", prima.optBoolean("blocco"));
       else if (x.optBoolean("blocco")) nuovo.put("blocco", true);
+      if (prima != null && prima.optBoolean("senza")) nuovo.put("senza", true);
       JSONArray a = leggiApps(), b = new JSONArray();
       boolean messo = false;
       for (int i = 0; i < a.length(); i++) {
@@ -2074,7 +2228,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onSaveInstanceState(Bundle out) {
     super.onSaveInstanceState(out);
-    if (web != null) web.saveState(out);
+    if (web != null && !webPulita) web.saveState(out); // la pagina senza account si riapre dall'elenco, nel suo profilo
   }
 
   @Override

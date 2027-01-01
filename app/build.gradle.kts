@@ -77,3 +77,8 @@ android {
     targetCompatibility = JavaVersion.VERSION_11
   }
 }
+
+dependencies {
+  // Profili della WebView: le pagine delle app possono aprirsi senza gli account Google collegati nel browser (02/01/2027).
+  implementation("androidx.webkit:webkit:1.14.0")
+}
