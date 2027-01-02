@@ -520,7 +520,7 @@ public class MainActivity extends Activity {
     finMenu = null;
     chiudiFinestre();
     JSONObject a = corrente.isEmpty() ? null : trovaApp(corrente);
-    cambiaWeb(a != null && a.optBoolean("senza") && u.equals(a.optString("url")) && conProfili());
+    cambiaWeb(a != null && a.optBoolean("senza") && u.equals(linkApp(a)) && conProfili());
     copri();
     web.loadUrl(u);
   }
@@ -572,7 +572,7 @@ public class MainActivity extends Activity {
     final String id = corrente;
     final WebView w = web;
     final JSONObject a = trovaApp(id);
-    if (a == null || !ultimo.equals(a.optString("url"))) return;
+    if (a == null || !ultimo.equals(linkApp(a))) return;
     w.evaluateJavascript(JS_PAGINA_APP, r -> {
       if (w != web || !id.equals(corrente)) return;
       if ("\"1\"".equals(r)) {
@@ -854,6 +854,8 @@ public class MainActivity extends Activity {
       boolean robot = link.endsWith("|robot");
       if (robot) link = link.substring(0, link.length() - 6).trim();
       if (!pin.matches("[A-Za-z0-9]{4,32}") || !LINK_APP.matcher(link).matches()) { toast("Browser: link o PIN non validi"); return; }
+      // Il PIN scritto una volta resta nel telefono: la pagina di MAGICBROWSER-X non lo chiede piu, si entra con l'impronta.
+      if (!robot && w == web && !corrente.isEmpty()) salvaCampo(corrente, "pin", pin);
       Intent b = new Intent(this, BrowserActivity.class).putExtra("ponte", link).putExtra("pin", pin).putExtra("robot", robot)
           .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
       startActivity(b);
@@ -1648,7 +1650,7 @@ public class MainActivity extends Activity {
   }
 
   void apriApp(final JSONObject a) {
-    if (a.optBoolean("blocco")) sblocca(a.optString("nome"), () -> apriAppOra(a), () -> mostraCasa());
+    if (conBlocco(a)) sblocca(a.optString("nome"), () -> apriAppOra(a), () -> mostraCasa());
     else apriAppOra(a);
   }
 
@@ -1657,12 +1659,51 @@ public class MainActivity extends Activity {
     kInst = a.optString("k", "");
     provata = false;
     titoloAttesa(a.optString("nome", BuildConfig.NOME));
-    apri(a.optString("url", ""));
+    apri(linkApp(a));
+  }
+
+  /**
+   * Link con cui si apre l'app. 02/01/2027 (Daniel, "le app devono aprirsi sempre"): il telefono aggiunge da solo quello che sa gia,
+   * cosi non dipende dall'account Google ne dalla memoria della pagina: "acc" = codice delle app con Accesso.gs (i=),
+   * "pin" = PIN di MAGICBROWSER-X scritto la prima volta (k=). Restano nei dati privati di questa app.
+   */
+  static String linkApp(JSONObject a) {
+    String u = a.optString("url", ""), acc = a.optString("acc", ""), pin = a.optString("pin", "");
+    if (u.isEmpty()) return u;
+    String s = u.indexOf('?') < 0 ? "?" : "&";
+    if (CODICE.matcher(acc).matches()) return u + s + "i=" + acc;
+    if (PIN_APP.matcher(pin).matches()) return u + s + "k=" + pin;
+    return u;
+  }
+
+  static final Pattern CODICE = Pattern.compile("[0-9a-f]{64}"), PIN_APP = Pattern.compile("[A-Za-z0-9]{4,32}");
+
+  void salvaCampo(String id, String campo, String valore) {
+    JSONArray a = leggiApps();
+    for (int i = 0; i < a.length(); i++) {
+      JSONObject o = a.optJSONObject(i);
+      if (o == null || !id.equals(o.optString("id")) || valore.equals(o.optString(campo))) continue;
+      try {
+        o.put(campo, valore);
+      } catch (Exception e) {
+        return;
+      }
+      salvaApps(a);
+    }
   }
 
   // ---------- Blocco con impronta o PIN del telefono (29/12/2026) ----------
-  // Solo per le app che lo chiedono (campo "blocco", messo dall'INSTALLER) o dove lo accende la persona dal menu.
+  // Dal 02/01/2027 (Daniel, "impronta digitale su tutte le app") vale per tutte, tolto dal menu dell'app se non lo si vuole.
+  // APPINSTALL-X degli amici: come prima, solo le app che lo chiedono (campo "blocco", messo dall'INSTALLER) o dove lo accende la persona.
+  // Mai sul telefono robot, che lavora da solo, ne da solo su un telefono senza blocco schermo.
   // Si usa lo sblocco del telefono: nessun PIN nostro da ricordare o da salvare.
+
+  boolean conBlocco(JSONObject a) {
+    if (a.has("blocco")) return a.optBoolean("blocco");
+    if (BuildConfig.AMICI || !BuildConfig.UNICO || "robot-x".equals(a.optString("id")) || AbxServizio.robot(this)) return false;
+    KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+    return km != null && km.isDeviceSecure();
+  }
 
   static final int SBLOCCO = 4716;
   static final long FUORI_MS = BuildConfig.DEBUG ? 10000L : 5 * 60000L; // compilazione di prova: 10 secondi
@@ -1722,7 +1763,7 @@ public class MainActivity extends Activity {
     fuoriDa = 0;
     if (f == 0 || SystemClock.elapsedRealtime() - f < FUORI_MS || corrente.isEmpty() || siSblocco != null) return;
     JSONObject a = trovaApp(corrente);
-    if (a == null || !a.optBoolean("blocco")) return;
+    if (a == null || !conBlocco(a)) return;
     if (velo == null) {
       velo = new TextView(this);
       velo.setBackgroundColor(NERO);
@@ -1746,7 +1787,7 @@ public class MainActivity extends Activity {
   }
 
   void cambiaBlocco(final JSONObject o) {
-    final boolean ora = o.optBoolean("blocco");
+    final boolean ora = conBlocco(o);
     sblocca(o.optString("nome"), () -> {
       JSONArray a = leggiApps();
       try {
@@ -1844,6 +1885,10 @@ public class MainActivity extends Activity {
       if (prima != null && prima.has("blocco")) nuovo.put("blocco", prima.optBoolean("blocco"));
       else if (x.optBoolean("blocco")) nuovo.put("blocco", true);
       if (prima != null && prima.optBoolean("senza")) nuovo.put("senza", true);
+      // Stessa copia dell'app: codice e PIN restano. Copia nuova (link diverso): si ricomincia.
+      if (prima != null && url.equals(prima.optString("url"))) {
+        for (String c : new String[] {"acc", "pin"}) if (prima.has(c)) nuovo.put(c, prima.optString(c));
+      }
       JSONArray a = leggiApps(), b = new JSONArray();
       boolean messo = false;
       for (int i = 0; i < a.length(); i++) {
@@ -1910,6 +1955,19 @@ public class MainActivity extends Activity {
     if (m.startsWith("dz-apri2:")) {
       JSONObject a = registraApp(m.substring(9));
       if (a != null) apriApp(a);
+      return true;
+    }
+    // Codice del telefono per le app con Accesso.gs: dall'INSTALLER (con l'id) o dall'app aperta (solo per se stessa).
+    if (m.startsWith("dz-codice2:")) {
+      try {
+        JSONObject x = new JSONObject(m.substring(11));
+        if (corrente.isEmpty() && CODICE.matcher(x.optString("acc")).matches()) salvaCampo(x.optString("id"), "acc", x.optString("acc"));
+      } catch (Exception ignored) {
+      }
+      return true;
+    }
+    if (m.startsWith("dz-codice:")) {
+      if (w == web && !corrente.isEmpty() && CODICE.matcher(m.substring(10)).matches()) salvaCampo(corrente, "acc", m.substring(10));
       return true;
     }
     if (m.startsWith("dz-rimossa2:")) {
@@ -2007,7 +2065,7 @@ public class MainActivity extends Activity {
 
   void menuApp(final JSONObject o) {
     String[] voci = {"Apri", "Aggiorna l'app", "Disinstalla l'app", "Togli dall'elenco",
-        o.optBoolean("blocco") ? "Togli impronta o PIN" : "Blocca con impronta o PIN"};
+        conBlocco(o) ? "Togli impronta o PIN" : "Blocca con impronta o PIN"};
     new AlertDialog.Builder(this)
         .setTitle(o.optString("nome"))
         .setItems(voci, (d, i) -> {

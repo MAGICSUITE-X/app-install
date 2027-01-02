@@ -14,8 +14,12 @@ ELENCO = [{"id": i, "nome": n, "url": "http://10.0.2.2:8766/", "colore": "#534AB
 CONTI = len(sys.argv) > 3 and sys.argv[3] == "conti"
 if CONTI:  # telefono con WebView recente: app apribili con qualsiasi account (02/01/2027)
     ELENCO = [{"id": n.lower(), "nome": n, "url": "http://10.0.2.2:8766/" + n.lower(), "colore": "#534AB7", "k": "PROV-APRO-VAAA"}
-              for n in ("CONTO", "APERTA", "PRIVATA")]
+              for n in ("CONTO", "APERTA", "PRIVATA", "CODICE", "COLPIN")]
+if not CONTI:
+    ELENCO.append(dict(ELENCO[1], id="app-nuova", nome="NUOVA"))  # nessuna scelta: dal 02/01/2027 chiede l'impronta (non agli amici)
+    ELENCO[1]["blocco"] = False  # tolto dalla persona
 ELENCO.append(dict(ELENCO[1], id="app-bloccata", nome="BLOCCATA", blocco=True))
+COD = "c0" * 32
 
 # «Scatta» = stesso campo di DISPENSA; «Galleria» = campo senza capture, deve restare la scelta dei file.
 PAGINA = b"""<!DOCTYPE html><meta name="viewport" content="width=device-width"><title>Prova</title>
@@ -42,6 +46,12 @@ class S(http.server.BaseHTTPRequestHandler):
             testa, t = [("Location", "/accounts")], ""
         elif u == "/privata" and "conto=1" in c:
             t = "PRIVATA VISIBILE"
+        elif u in ("/codice?i=" + COD, "/colpin?k=PROVA123"):
+            t = "RICORDATO"
+        elif u == "/codice":
+            corpo, t = corpo + "<script>DZ.msg('dz-codice:" + COD + "')</script>", "PRIMA VOLTA"
+        elif u == "/colpin":
+            corpo, t = corpo + "<script>DZ.msg('dz-browser:PROVA123|https://script.google.com/macros/s/AKfycbxPROVAPROVAPROVAPROVA/exec')</script>", "PRIMA VOLTA"
         elif u == "/aperta" and "conto=" not in c:
             t = "APERTA VISIBILE"
         else:
@@ -173,7 +183,17 @@ if CONTI:
     aspetta("6. con l'account giusto si apre", testo("PRIVATA VISIBILE"), 60)
     time.sleep(3)
     assert salvate().count('"senza":true') == 1, "KO   6. la privata non deve restare senza account"
+    apri("CODICE")
+    aspetta("6b. prima apertura: la pagina consegna il codice", testo("PRIMA VOLTA"), 60)
+    time.sleep(3)
+    apri("CODICE")
+    aspetta("6c. poi il telefono mette il codice da solo", testo("RICORDATO"), 60)
     if "amici" not in os.path.basename(APK):
+        apri("COLPIN")
+        aspetta("6d. PIN scritto: si apre il browser", lambda: "BrowserActivity" in davanti(), 60)
+        time.sleep(3)
+        apri("COLPIN")
+        aspetta("6e. poi il PIN non si scrive piu", testo("RICORDATO"), 60)
         adb("root")
         time.sleep(5)
         adb("wait-for-device")
@@ -233,6 +253,16 @@ PAG, CASA = r'(text|content-desc)="SCATTA', r'text="BLOCCATA"'
 sh("locksettings set-pin 1234")
 apri("ALTRA")
 aspetta("7. app senza blocco: si apre subito anche con il PIN sul telefono", lambda: trova(PAG), 90)
+apri("NUOVA")
+if "amici" in os.path.basename(APK):
+    aspetta("7b. amici: le altre app come prima, senza blocco", lambda: trova(PAG), 90)
+else:
+    aspetta("7b. app senza scelta: chiede impronta o PIN", lambda: trova(PIN), 40)
+    adb("shell", "run-as %s sh -c 'cat > shared_prefs/abx.xml'" % APP, entra='<?xml version="1.0" encoding="utf-8"?><map><boolean name="robot" value="true" /></map>')
+    apri("NUOVA")
+    aspetta("7c. telefono robot: mai la richiesta", lambda: trova(PAG) and not trova(PIN), 90)
+    sh("am force-stop " + APP)
+    sh("run-as %s rm shared_prefs/abx.xml" % APP)
 apri("BLOCCATA")
 aspetta("8. app con blocco: chiede impronta o PIN", lambda: trova(PIN), 40)
 schermata("8-blocco")
